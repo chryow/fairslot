@@ -12,11 +12,20 @@ A zero-database, single-page web app that solves the hardest part of global remo
   - Standards-compliant **`.ics` calendar invite download** (exports multi-week rotations as recurring events with `RRULE:FREQ=WEEKLY;INTERVAL=2` or `3`)
   - **Shareable Permalink** encoded directly into the URL hash (`#s=...`)
 
-## Local Dev & Vercel Deploy
+## Local Development & Testing
 
 ```bash
 npm install
-npm run dev
+npm run dev          # Local dev server
+npm test             # Vitest unit tests (DST transitions, fractional zones, rotation math, ICS & hash security)
+npm run lint         # ESLint
+npx tsc --noEmit     # TypeScript strict check
+npm run build        # Production build
+npm run test:e2e     # Playwright end-to-end tests against production build
 ```
 
-Deploy directly on [Vercel](https://vercel.com/new) with zero configuration and zero environment variables required.
+## Security & CI
+
+- Strict HTTP security headers (`Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`) configured in `next.config.ts`.
+- GitHub Actions runs dependency audit (`npm audit --audit-level=moderate`), ESLint, TypeScript check, Vitest unit tests, production build, and Playwright E2E tests on every push and pull request.
+- Deploy directly on [Vercel](https://vercel.com/new) with zero configuration and zero environment variables required.
