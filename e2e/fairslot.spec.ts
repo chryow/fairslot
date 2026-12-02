@@ -42,8 +42,11 @@ test.describe('FairSlot E2E flows', () => {
     // Add Bengaluru via city search
     await page.locator('#input-member-name').fill('Asha');
     await page.locator('#input-city-search').fill('Bengaluru');
-    await page.getByRole('button', { name: /Bengaluru/i }).click();
-    await expect(page.getByText('Bengaluru').first()).toBeVisible();
+    await page
+      .getByRole('listbox', { name: 'Select city' })
+      .getByRole('button', { name: /Bengaluru/i })
+      .click();
+    await expect(page.locator('.member-row', { hasText: 'Bengaluru' })).toBeVisible();
 
     // Toggle 24H clock
     await page.locator('#btn-toggle-clock').click();
@@ -56,6 +59,6 @@ test.describe('FairSlot E2E flows', () => {
     const sharedUrl = page.url();
     await page.goto('about:blank');
     await page.goto(sharedUrl);
-    await expect(page.getByText('Bengaluru').first()).toBeVisible();
+    await expect(page.locator('.member-row', { hasText: 'Bengaluru' })).toBeVisible();
   });
 });
