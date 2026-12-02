@@ -20,8 +20,8 @@ const squadPlaces: PlaceEntry[] = SQUAD_PRESETS[0].places.map((p, i) => ({
   id: `p-${i + 1}`,
   city: p.city,
   tz: p.tz,
-  freeStart: VIBE_WINDOWS.weekend.start,
-  freeEnd: VIBE_WINDOWS.weekend.end,
+  freeStart: VIBE_WINDOWS.weekends.start,
+  freeEnd: VIBE_WINDOWS.weekends.end,
 }));
 const squadGroups = groupPlacesByTimezone(squadPlaces, '2026-12-05');
 
@@ -110,7 +110,7 @@ describe('Zero-database URL hash encoding & security validation', () => {
       date: '2026-12-05',
       utcMinute: 240,
       duration: 60,
-      vibe: 'weekend' as const,
+      vibe: 'weekends' as const,
       mode: 'rotate-2' as const,
       cadence: 'weekly' as const,
       places: [
@@ -136,7 +136,7 @@ describe('Zero-database URL hash encoding & security validation', () => {
       date: '2026/12/05',
       utcMinute: 733,
       duration: 999,
-      vibe: 'weekend',
+      vibe: 'weekends',
       mode: 'single',
       places: [
         { c: 'A'.repeat(100), t: 'Not/A_Real_Zone', fs: 99, fe: -10 },

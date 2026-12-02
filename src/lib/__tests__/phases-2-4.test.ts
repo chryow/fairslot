@@ -184,7 +184,7 @@ describe('Phase 4: /fairslot command parser & poll share-hash round-trip', () =>
       'Pasadena, CA',
     ]);
     expect(parsed.durationMinutes).toBe(120);
-    expect(parsed.vibe).toBe('weeknight');
+    expect(parsed.vibe).toBe('weekdays');
     expect(parsed.mode).toBe('rotate-4');
     expect(parsed.unmatchedTokens).toEqual([]);
   });
@@ -195,7 +195,7 @@ describe('Phase 4: /fairslot command parser & poll share-hash round-trip', () =>
       date: '2026-12-05',
       utcMinute: 240,
       duration: 120,
-      vibe: 'weeknight',
+      vibe: 'weekdays',
       mode: 'poll',
       cadence: 'biweekly',
       customRotationMinutes: [180, 600],
@@ -212,6 +212,7 @@ describe('Phase 4: /fairslot command parser & poll share-hash round-trip', () =>
 
     const decoded = decodeShareState(encoded);
     expect(decoded).not.toBeNull();
+    expect(decoded!.vibe).toBe('weekdays');
     expect(decoded!.mode).toBe('poll');
     expect(decoded!.cadence).toBe('biweekly');
     expect(decoded!.customRotationMinutes).toEqual([180, 600]);

@@ -1558,3 +1558,24 @@ button {
   flex-wrap: wrap;
   gap: 6px;
 }
+
+.weekday-prefix {
+  font-weight: 500;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.vibe-score-chip {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: var(--radius-full);
+  background-color: var(--bg-subtle);
+  color: var(--ink-secondary);
+}
+
+.segmented-item--active .vibe-score-chip {
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}

@@ -131,7 +131,7 @@ describe('IANA timezone validation, DST transitions & offset grouping', () => {
 describe('Hangout comfort scoring & Fair Rotation optimizer', () => {
   it('finds a 100/100 Golden Hangout on weekends for My Squad (Tangerang/Negeri Sembilan/Pasadena)', () => {
     const preset = SQUAD_PRESETS[0];
-    const win = VIBE_WINDOWS.weekend;
+    const win = VIBE_WINDOWS.weekends;
     const places: PlaceEntry[] = preset.places.map((p, i) => ({
       id: `p-${i}`,
       city: p.city,

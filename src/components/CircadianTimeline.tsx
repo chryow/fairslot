@@ -422,6 +422,7 @@ export function CircadianTimeline({
                   {!isRotMode && evalRow ? (
                     <div className="member-time-line">
                       <span className="member-clock">
+                        <span className="weekday-prefix">{evalRow.start.weekday}</span>{' '}
                         {formatClock(evalRow.start.hour, evalRow.start.minute, use24h)}
                         {evalRow.start.dayDelta !== 0 && (
                           <span className="day-delta">

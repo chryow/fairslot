@@ -1,8 +1,8 @@
 import type { CityOption, ScheduleVibe, SquadPreset } from './types';
 
 export const VIBE_WINDOWS: Record<ScheduleVibe, { start: number; end: number; label: string }> = {
-  weekend: { start: 10, end: 23, label: 'Weekend (10a–11p)' },
-  weeknight: { start: 18, end: 23.5, label: 'Weeknight (6p–11:30p)' },
+  weekends: { start: 10, end: 23, label: 'Weekends (10a–11p)' },
+  weekdays: { start: 18, end: 23.5, label: 'Weekdays (6p–11:30p)' },
 };
 
 export const GLOBAL_CITIES: CityOption[] = [
@@ -76,7 +76,7 @@ export const SQUAD_PRESETS: SquadPreset[] = [
     tagline: '6 friends grouped cleanly into 3 timezones (UTC+7, UTC+8, California)',
     hangoutTitle: 'Squad Hangout',
     durationMinutes: 60,
-    vibe: 'weekend',
+    vibe: 'weekends',
     places: [
       { city: 'Tangerang', tz: 'Asia/Jakarta' },
       { city: 'Bandung', tz: 'Asia/Jakarta' },
@@ -89,10 +89,10 @@ export const SQUAD_PRESETS: SquadPreset[] = [
   {
     id: 'global-triangle',
     label: 'SF · London · Tokyo',
-    tagline: '3-continent friend group — try Fair Rotation on weeknights',
+    tagline: '3-continent friend group — try Fair Rotation on weekdays',
     hangoutTitle: 'Global Catch-Up',
     durationMinutes: 60,
-    vibe: 'weeknight',
+    vibe: 'weekdays',
     places: [
       { city: 'San Francisco', tz: 'America/Los_Angeles' },
       { city: 'London', tz: 'Europe/London' },
@@ -105,7 +105,7 @@ export const SQUAD_PRESETS: SquadPreset[] = [
     tagline: 'Transatlantic + India gaming & call squad',
     hangoutTitle: 'Weekend Call',
     durationMinutes: 60,
-    vibe: 'weekend',
+    vibe: 'weekends',
     places: [
       { city: 'New York', tz: 'America/New_York' },
       { city: 'Berlin', tz: 'Europe/Berlin' },

@@ -74,7 +74,7 @@ export function parseFairSlotCommand(rawInput: string): ParsedSlashCommand {
     .trim();
 
   let durationMinutes = 60;
-  let vibe: ScheduleVibe = 'weekend';
+  let vibe: ScheduleVibe = 'weekends';
   let mode: ScheduleMode = 'single';
 
   // Split by spaces while respecting quoted multi-word place names
@@ -98,10 +98,15 @@ export function parseFairSlotCommand(rawInput: string): ParsedSlashCommand {
       durationMinutes = 120;
     } else if (low === '3h' || low === '180m') {
       durationMinutes = 180;
-    } else if (low === 'weeknight' || low === 'weekday' || low === 'evening') {
-      vibe = 'weeknight';
-    } else if (low === 'weekend' || low === 'anytime') {
-      vibe = 'weekend';
+    } else if (
+      low === 'weekdays' ||
+      low === 'weekday' ||
+      low === 'weeknight' ||
+      low === 'evening'
+    ) {
+      vibe = 'weekdays';
+    } else if (low === 'weekends' || low === 'weekend' || low === 'anytime') {
+      vibe = 'weekends';
     } else if (low === 'rotate-2' || low === '2wk' || low === '2-wk') {
       mode = 'rotate-2';
     } else if (low === 'rotate-3' || low === '3wk' || low === '3-wk') {

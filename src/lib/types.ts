@@ -6,7 +6,7 @@ export type CircadianBand =
   | 'evening'
   | 'night';
 
-export type ScheduleVibe = 'weekend' | 'weeknight';
+export type ScheduleVibe = 'weekends' | 'weekdays';
 
 export type ScheduleMode = 'single' | 'rotate-2' | 'rotate-3' | 'rotate-4' | 'poll';
 
