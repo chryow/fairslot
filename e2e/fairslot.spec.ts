@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
-test.describe('FairSlot E2E flows', () => {
-  test('groups My Squad into 3 compact timezone rows, expands +2 pill, switches to rotation, and verifies security headers', async ({
+test.describe('FairSlot E2E flows (All Phases)', () => {
+  test('groups My Squad into 3 compact rows, expands +2, tests 4-week rotation & calendar links, and checks security headers', async ({
     page,
   }) => {
     const response = await page.goto('/');
@@ -14,60 +14,99 @@ test.describe('FairSlot E2E flows', () => {
     expect(headers['content-security-policy']).toContain("object-src 'none'");
     expect(headers['x-powered-by']).toBeUndefined();
 
-    await expect(page.getByRole('heading', { name: 'FairSlot' })).toBeVisible();
-
-    // 6 places (Tangerang, Bandung, Ho Chi Minh, Negeri Sembilan, Taipei, Pasadena) collapse into 3 compact rows
+    // 6 places collapse into 3 compact rows
     await expect(page.locator('.member-row')).toHaveCount(3);
     await expect(page.locator('.member-row', { hasText: 'Tangerang' })).toBeVisible();
     await expect(page.locator('.member-row', { hasText: 'Negeri Sembilan' })).toBeVisible();
     await expect(page.locator('.member-row', { hasText: 'Pasadena, CA' })).toBeVisible();
 
-    // Clicking +2 reveals Bandung & Ho Chi Minh cleanly inside the Tangerang row
-    await page.locator('.member-row', { hasText: 'Tangerang' }).getByRole('button', { name: '+2' }).click();
+    // Expand +2 pill on Tangerang
+    await page
+      .locator('.member-row', { hasText: 'Tangerang' })
+      .getByRole('button', { name: '+2' })
+      .click();
     await expect(page.locator('.shared-places-list')).toContainText('Bandung');
     await expect(page.locator('.shared-places-list')).toContainText('Ho Chi Minh');
 
-    // Switch to Weeknight vibe & 3-Week Fair Rotation
+    // Switch to Weeknight + 4-Wk Rotation + Bi-Weekly cadence
     await page.locator('#btn-vibe-weeknight').click();
-    await page.locator('#mode-rotate-3').click();
-    await expect(page.getByText('3-Week Fair Rotation Active')).toBeVisible();
-    await expect(page.getByText('Week 1', { exact: true })).toBeVisible();
-    await expect(page.getByText('Week 2', { exact: true })).toBeVisible();
-    await expect(page.getByText('Week 3', { exact: true })).toBeVisible();
+    await page.locator('#mode-rotate-4').click();
+    await expect(page.getByText('4-Week Fair Rotation Active')).toBeVisible();
+    await expect(page.getByText('Week 4', { exact: true })).toBeVisible();
+    await page.locator('#btn-cadence-biweekly').click();
 
-    // Switch export preview to Markdown and confirm compact place headers
-    await page.locator('#tab-export-markdown').click();
-    await expect(page.locator('.export-preview')).toContainText(
-      '| Place | Week 1 | Week 2 | Week 3 | Cycle Avg |'
+    // Verify Google Calendar and Outlook Web deep links exist
+    await expect(page.locator('#link-google-cal')).toHaveAttribute(
+      'href',
+      /https:\/\/calendar\.google\.com\/calendar\/render/
     );
-    await expect(page.locator('.export-preview')).toContainText('| Tangerang +2 |');
+    await expect(page.locator('#link-outlook-cal')).toHaveAttribute(
+      'href',
+      /https:\/\/outlook\.live\.com\/calendar\/0\/deeplink\/compose/
+    );
   });
 
-  test('supports adding a new timezone place, toggling 24H clock, and persisting via share URL hash', async ({
+  test('triggers DST drift alert before US spring-forward, runs /fairslot command, and persists Async Squad Poll votes', async ({
     page,
   }) => {
     await page.goto('/');
 
-    // Add London (distinct timezone -> creates a 4th compact row)
-    await page.locator('#input-city-search').fill('London');
+    // Set date to 2026-02-20 so Pasadena's 2026-03-08 DST shift triggers the alert
+    await page.locator('#input-hangout-date').fill('2026-02-20');
+    await expect(page.locator('.dst-banner')).toContainText('Pasadena, CA');
+    await expect(page.locator('.dst-banner')).toContainText('2026-03-08');
+    await page.locator('#btn-preview-dst-date').click();
+    await expect(page.locator('#input-hangout-date')).toHaveValue('2026-03-08');
+
+    // Run /fairslot quick command bar
+    await page.locator('#btn-toggle-command').click();
     await page
-      .getByRole('listbox', { name: 'Select city' })
-      .getByRole('button', { name: /London/i })
-      .click();
-    await expect(page.locator('.member-row')).toHaveCount(4);
-    await expect(page.locator('.member-row', { hasText: 'London' })).toBeVisible();
+      .locator('#input-slash-command')
+      .fill('Tangerang Bandung Pasadena Tokyo 2h poll');
+    await page.locator('#input-slash-command').press('Enter');
 
-    // Toggle 24H clock
-    await page.locator('#btn-toggle-clock').click();
-    await expect(page.locator('#btn-toggle-clock')).toHaveText('24H');
+    // Verify Poll tab opened with 3 grouped timezone rows (Tangerang+1, Pasadena, Tokyo)
+    await expect(page.locator('.member-row')).toHaveCount(3);
+    await expect(page.getByText('Async Squad Poll')).toBeVisible();
 
-    // Copy shareable hash and verify reload restores London
-    await page.locator('#btn-copy-share-url').click();
+    // Record a vote and verify shareable poll link preserves the vote across reloads
+    await page.locator('#input-poll-voter').fill('Tangerang');
+    await page.locator('#btn-submit-vote').click();
+    await expect(page.locator('.voter-chips')).toContainText('Tangerang');
+
+    await page.locator('#btn-copy-poll-link').click();
     await expect(page).toHaveURL(/#s=[A-Za-z0-9_-]+/);
 
-    const sharedUrl = page.url();
+    const pollUrl = page.url();
     await page.goto('about:blank');
-    await page.goto(sharedUrl);
-    await expect(page.locator('.member-row', { hasText: 'London' })).toBeVisible();
+    await page.goto(pollUrl);
+    await expect(page.locator('.voter-chips')).toContainText('Tangerang');
+  });
+
+  test('serves /api/og PNG social card and /api/slash JSON & Slack form responses', async ({
+    request,
+  }) => {
+    const ogRes = await request.get('/api/og?t=Squad+Hangout&s=100');
+    expect(ogRes.status()).toBe(200);
+    expect(ogRes.headers()['content-type']).toContain('image/png');
+
+    const slashGet = await request.get(
+      '/api/slash?q=Tangerang+Bandung+Pasadena+1h+weekend&date=2026-12-05'
+    );
+    expect(slashGet.status()).toBe(200);
+    const getJson = await slashGet.json();
+    expect(getJson.text).toContain('Tangerang (+1: Bandung)');
+    expect(getJson.meta.timezoneGroups).toBe(2);
+
+    const slashPost = await request.post('/api/slash', {
+      form: {
+        text: 'Tangerang HCMC Taipei Pasadena 1h weeknight rotate-2',
+        date: '2026-12-05',
+      },
+    });
+    expect(slashPost.status()).toBe(200);
+    const postJson = await slashPost.json();
+    expect(postJson.response_type).toBe('in_channel');
+    expect(postJson.meta.mode).toBe('rotate-2');
   });
 });

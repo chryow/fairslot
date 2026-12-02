@@ -2,8 +2,12 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SQUAD_PRESETS, VIBE_WINDOWS } from '@/lib/cities';
+import { parseFairSlotCommand } from '@/lib/command-parser';
 import { decodeShareState, encodeShareState } from '@/lib/exports';
+import { parseIcsBusyIntervals } from '@/lib/ics-parser';
 import {
+  buildRotationPlanFromSlots,
+  detectDstDrift,
   evaluateFullDay,
   evaluateSlot,
   findBestSingleSlots,
@@ -11,11 +15,17 @@ import {
   solveFairRotation,
 } from '@/lib/timezone-engine';
 import type {
+  BusyInterval,
   CityOption,
   PlaceEntry,
+  PollVoter,
+  RotationCadence,
+  ScheduleMode,
   ScheduleVibe,
   SquadPreset,
   TimezoneGroup,
+  VoteChoice,
+  ZoneWeight,
 } from '@/lib/types';
 import { CircadianTimeline } from './CircadianTimeline';
 import { ExportPanel } from './ExportPanel';
@@ -35,6 +45,8 @@ function buildPlacesFromPreset(preset: SquadPreset): PlaceEntry[] {
     tz: p.tz,
     freeStart: win.start,
     freeEnd: win.end,
+    weight: 'core',
+    noSleepGuardrail: false,
   }));
 }
 
@@ -47,12 +59,29 @@ export function FairSlotApp() {
   const [dateStr, setDateStr] = useState(defaultDateString);
   const [durationMinutes, setDurationMinutes] = useState(DEFAULT_PRESET.durationMinutes);
   const [vibe, setVibe] = useState<ScheduleVibe>(DEFAULT_PRESET.vibe);
-  const [mode, setMode] = useState<'single' | 'rotate-2' | 'rotate-3'>('single');
+  const [mode, setMode] = useState<ScheduleMode>('single');
+  const [cadence, setCadence] = useState<RotationCadence>('weekly');
   const [places, setPlaces] = useState<PlaceEntry[]>(() =>
     buildPlacesFromPreset(DEFAULT_PRESET)
   );
-  // 04:00 UTC -> 11:00 AM WIB (Tangerang/Bandung/HCMC), 12:00 PM MYT/CST (Negeri Sembilan/Taipei), 8:00 PM PST (Pasadena)
   const [utcStartMinute, setUtcStartMinute] = useState<number>(240);
+
+  // Manual pinned/nudged rotation week overrides
+  const [customRotationMinutes, setCustomRotationMinutes] = useState<number[] | null>(
+    null
+  );
+
+  // Local privacy-first .ics busy intervals (never uploaded)
+  const [busyIntervals, setBusyIntervals] = useState<BusyInterval[]>([]);
+
+  // Zero-database Async Squad Poll state
+  const [pollCandidateMinutes, setPollCandidateMinutes] = useState<number[] | null>(null);
+  const [pollVoters, setPollVoters] = useState<PollVoter[]>([]);
+
+  // Quick /fairslot command bar
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [commandInput, setCommandInput] = useState('');
+  const commandInputRef = useRef<HTMLInputElement | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -60,7 +89,7 @@ export function FairSlotApp() {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2400);
+    toastTimer.current = setTimeout(() => setToast(null), 2600);
   }, []);
 
   // Hydrate theme, today's date, and optional shared URL hash (#s=...)
@@ -90,7 +119,21 @@ export function FairSlotApp() {
           setDurationMinutes(decoded.duration);
           setVibe(decoded.vibe);
           setMode(decoded.mode);
+          setCadence(decoded.cadence ?? 'weekly');
           setUtcStartMinute(decoded.utcMinute);
+          setCustomRotationMinutes(decoded.customRotationMinutes ?? null);
+          setPollCandidateMinutes(decoded.pollCandidates ?? null);
+          if (decoded.pollVoters) {
+            setPollVoters(
+              decoded.pollVoters.map((v, idx) => {
+                const numericVotes: Record<number, VoteChoice> = {};
+                for (const [k, choice] of Object.entries(v.v)) {
+                  numericVotes[Number(k)] = choice;
+                }
+                return { id: `shared-v-${idx + 1}`, label: v.l, votes: numericVotes };
+              })
+            );
+          }
           setPlaces(
             decoded.places.map((p, idx) => ({
               id: `shared-${idx + 1}`,
@@ -98,6 +141,8 @@ export function FairSlotApp() {
               tz: p.t,
               freeStart: p.fs,
               freeEnd: p.fe,
+              weight: p.w ?? 'core',
+              noSleepGuardrail: Boolean(p.g),
             }))
           );
           return;
@@ -113,50 +158,116 @@ export function FairSlotApp() {
     };
   }, []);
 
-  // Automatically collapse places sharing the same DST-aware UTC offset into compact rows
   const groups = useMemo(
     () => groupPlacesByTimezone(places, dateStr),
     [places, dateStr]
   );
 
+  // DST drift alerts over the next 8 weeks (56 days)
+  const dstAlerts = useMemo(
+    () => detectDstDrift(groups, dateStr, 56),
+    [groups, dateStr]
+  );
+
   const allSlots = useMemo(
-    () => evaluateFullDay(groups, dateStr, durationMinutes),
-    [groups, dateStr, durationMinutes]
+    () => evaluateFullDay(groups, dateStr, durationMinutes, busyIntervals),
+    [groups, dateStr, durationMinutes, busyIntervals]
   );
 
   const topSlots = useMemo(() => findBestSingleSlots(allSlots, 3), [allSlots]);
 
   const activeSlot = useMemo(
-    () => evaluateSlot(groups, dateStr, utcStartMinute, durationMinutes),
-    [groups, dateStr, utcStartMinute, durationMinutes]
+    () =>
+      evaluateSlot(groups, dateStr, utcStartMinute, durationMinutes, busyIntervals),
+    [groups, dateStr, utcStartMinute, durationMinutes, busyIntervals]
   );
 
   const rotation2 = useMemo(
     () => solveFairRotation(groups, allSlots, 2),
     [groups, allSlots]
   );
-
   const rotation3 = useMemo(
     () => solveFairRotation(groups, allSlots, 3),
     [groups, allSlots]
   );
+  const rotation4 = useMemo(
+    () => solveFairRotation(groups, allSlots, 4),
+    [groups, allSlots]
+  );
 
-  const activeRotation =
-    mode === 'rotate-2' ? rotation2 : mode === 'rotate-3' ? rotation3 : null;
+  const baseRotation =
+    mode === 'rotate-2'
+      ? rotation2
+      : mode === 'rotate-3'
+      ? rotation3
+      : mode === 'rotate-4'
+      ? rotation4
+      : null;
 
-  // Keyboard arrow scrubbing (Left / Right shifts by 30 minutes in Fixed Time mode)
+  // Apply manual week nudges if present and matching the active rotation length
+  const activeRotation = useMemo(() => {
+    if (!baseRotation) return null;
+    if (
+      !customRotationMinutes ||
+      customRotationMinutes.length !== baseRotation.cycleWeeks
+    ) {
+      return baseRotation;
+    }
+    const customSlots = customRotationMinutes.map((min) =>
+      evaluateSlot(groups, dateStr, min, durationMinutes, busyIntervals)
+    );
+    const bestSingleMin = topSlots[0]?.minComfort ?? 0;
+    return buildRotationPlanFromSlots(
+      groups,
+      customSlots,
+      bestSingleMin,
+      baseRotation.cycleWeeks
+    );
+  }, [
+    baseRotation,
+    customRotationMinutes,
+    groups,
+    dateStr,
+    durationMinutes,
+    busyIntervals,
+    topSlots,
+  ]);
+
+  const pollCandidates = useMemo(() => {
+    if (pollCandidateMinutes && pollCandidateMinutes.length > 0) {
+      return pollCandidateMinutes.map((min) =>
+        evaluateSlot(groups, dateStr, min, durationMinutes, busyIntervals)
+      );
+    }
+    return topSlots;
+  }, [pollCandidateMinutes, groups, dateStr, durationMinutes, busyIntervals, topSlots]);
+
+  // Global keyboard shortcuts: Left/Right scrub time, '/' opens quick /fairslot command bar, Esc closes it
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (mode !== 'single') return;
       const target = e.target as HTMLElement | null;
-      if (
+      const inField =
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT')
-      ) {
+          target.tagName === 'SELECT');
+
+      if (e.key === 'Escape' && commandOpen) {
+        setCommandOpen(false);
         return;
       }
+
+      if (!inField && e.key === '/') {
+        e.preventDefault();
+        setCommandOpen(true);
+        setTimeout(() => commandInputRef.current?.focus(), 20);
+        return;
+      }
+
+      if (inField || mode === 'rotate-2' || mode === 'rotate-3' || mode === 'rotate-4') {
+        return;
+      }
+
       if (e.key === 'ArrowRight') {
         e.preventDefault();
         setUtcStartMinute((prev) => (prev + 30) % 1440);
@@ -167,7 +278,7 @@ export function FairSlotApp() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mode]);
+  }, [mode, commandOpen]);
 
   const toggleTheme = () => {
     setTheme((prev) => {
@@ -185,6 +296,7 @@ export function FairSlotApp() {
   const handleChangeVibe = (nextVibe: ScheduleVibe) => {
     const win = VIBE_WINDOWS[nextVibe];
     setVibe(nextVibe);
+    setCustomRotationMinutes(null);
     const updated = places.map((p) => ({
       ...p,
       freeStart: win.start,
@@ -193,7 +305,7 @@ export function FairSlotApp() {
     setPlaces(updated);
 
     const nextGroups = groupPlacesByTimezone(updated, dateStr);
-    const nextSlots = evaluateFullDay(nextGroups, dateStr, durationMinutes);
+    const nextSlots = evaluateFullDay(nextGroups, dateStr, durationMinutes, busyIntervals);
     const best = findBestSingleSlots(nextSlots, 1)[0];
     if (best) {
       setUtcStartMinute(best.utcStartMinute);
@@ -208,6 +320,10 @@ export function FairSlotApp() {
     setDurationMinutes(preset.durationMinutes);
     setVibe(preset.vibe);
     setPlaces(nextPlaces);
+    setCustomRotationMinutes(null);
+    setPollCandidateMinutes(null);
+    setPollVoters([]);
+    setBusyIntervals([]);
 
     const nextGroups = groupPlacesByTimezone(nextPlaces, dateStr);
     const slots = evaluateFullDay(nextGroups, dateStr, preset.durationMinutes);
@@ -218,6 +334,38 @@ export function FairSlotApp() {
     showToast(`Loaded "${preset.label}"`);
   };
 
+  const handleRunCommand = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!commandInput.trim()) return;
+    const parsed = parseFairSlotCommand(commandInput);
+    if (parsed.places.length < 2) {
+      showToast('Enter at least 2 places, e.g. /fairslot Tangerang Pasadena Taipei 2h rotate-2');
+      return;
+    }
+
+    setActivePresetId(null);
+    setPlaces(parsed.places);
+    setDurationMinutes(parsed.durationMinutes);
+    setVibe(parsed.vibe);
+    setMode(parsed.mode);
+    setCustomRotationMinutes(null);
+    setPollCandidateMinutes(null);
+    setPollVoters([]);
+
+    const nextGroups = groupPlacesByTimezone(parsed.places, dateStr);
+    const nextSlots = evaluateFullDay(nextGroups, dateStr, parsed.durationMinutes);
+    const best = findBestSingleSlots(nextSlots, 1)[0];
+    if (best) {
+      setUtcStartMinute(best.utcStartMinute);
+    }
+
+    setCommandOpen(false);
+    setCommandInput('');
+    showToast(
+      `Applied /fairslot (${parsed.places.length} places → ${nextGroups.length} zones)`
+    );
+  };
+
   const handleSnapToBest = () => {
     const best = topSlots[0];
     if (best) {
@@ -226,32 +374,50 @@ export function FairSlotApp() {
     }
   };
 
-  const handleUpdateGroupHours = (
+  const handleUpdateGroupConfig = (
     group: TimezoneGroup,
-    freeStart: number,
-    freeEnd: number
+    patch: {
+      freeStart?: number;
+      freeEnd?: number;
+      weight?: ZoneWeight;
+      noSleepGuardrail?: boolean;
+    }
   ) => {
     setActivePresetId(null);
+    setCustomRotationMinutes(null);
     setPlaces((prev) =>
       prev.map((p) =>
-        group.placeIds.includes(p.id) ? { ...p, freeStart, freeEnd } : p
+        group.placeIds.includes(p.id)
+          ? {
+              ...p,
+              ...(patch.freeStart !== undefined ? { freeStart: patch.freeStart } : {}),
+              ...(patch.freeEnd !== undefined ? { freeEnd: patch.freeEnd } : {}),
+              ...(patch.weight !== undefined ? { weight: patch.weight } : {}),
+              ...(patch.noSleepGuardrail !== undefined
+                ? { noSleepGuardrail: patch.noSleepGuardrail }
+                : {}),
+            }
+          : p
       )
     );
   };
 
   const handleRemovePlace = (placeId: string) => {
     setActivePresetId(null);
+    setCustomRotationMinutes(null);
     setPlaces((prev) => prev.filter((p) => p.id !== placeId));
   };
 
   const handleRemoveGroup = (group: TimezoneGroup) => {
     setActivePresetId(null);
+    setCustomRotationMinutes(null);
     setPlaces((prev) => prev.filter((p) => !group.placeIds.includes(p.id)));
   };
 
   const handleAddPlace = (city: CityOption) => {
     const win = VIBE_WINDOWS[vibe];
     setActivePresetId(null);
+    setCustomRotationMinutes(null);
     setPlaces((prev) => {
       if (prev.some((p) => p.city.toLowerCase() === city.name.toLowerCase())) {
         showToast(`${city.name} is already added`);
@@ -266,6 +432,8 @@ export function FairSlotApp() {
           tz: city.tz,
           freeStart: win.start,
           freeEnd: win.end,
+          weight: 'core',
+          noSleepGuardrail: false,
         },
       ];
     });
@@ -277,6 +445,7 @@ export function FairSlotApp() {
       const cityLabel = localTz.split('/').pop()?.replace(/_/g, ' ') || 'My Location';
       const win = VIBE_WINDOWS[vibe];
       setActivePresetId(null);
+      setCustomRotationMinutes(null);
       setPlaces((prev) => [
         ...prev,
         {
@@ -285,12 +454,103 @@ export function FairSlotApp() {
           tz: localTz,
           freeStart: win.start,
           freeEnd: win.end,
+          weight: 'core',
+          noSleepGuardrail: false,
         },
       ]);
       showToast(`Added your timezone (${cityLabel})`);
     } catch {
       showToast('Could not detect browser timezone');
     }
+  };
+
+  const handleImportIcsFile = async (file: File, targetGroup: TimezoneGroup) => {
+    try {
+      const text = await file.text();
+      const parsed = parseIcsBusyIntervals(text, dateStr, targetGroup.id, targetGroup.tz);
+      setBusyIntervals((prev) => [
+        ...prev.filter((b) => b.groupId !== targetGroup.id),
+        ...parsed,
+      ]);
+      showToast(
+        parsed.length > 0
+          ? `Overlaid ${parsed.length} busy block${parsed.length === 1 ? '' : 's'} onto ${targetGroup.primaryCity} (local only)`
+          : `No busy events found around ${dateStr} in ${file.name}`
+      );
+    } catch {
+      showToast('Could not parse .ics file');
+    }
+  };
+
+  const handleNudgeRotationWeek = (weekIdx: number, deltaMinutes: number) => {
+    if (!activeRotation) return;
+    const baseMins = activeRotation.slots.map((s) => s.utcStartMinute);
+    baseMins[weekIdx] = (baseMins[weekIdx] + deltaMinutes + 1440) % 1440;
+    setCustomRotationMinutes(baseMins);
+  };
+
+  const handleSwitchMode = (nextMode: ScheduleMode) => {
+    setMode(nextMode);
+    setCustomRotationMinutes(null);
+    if (nextMode === 'poll' && !pollCandidateMinutes) {
+      setPollCandidateMinutes(topSlots.map((s) => s.utcStartMinute));
+    }
+  };
+
+  const handleAddPollVote = (label: string, votes: Record<number, VoteChoice>) => {
+    setPollVoters((prev) => {
+      const existingIdx = prev.findIndex(
+        (v) => v.label.toLowerCase() === label.toLowerCase()
+      );
+      const nextVoter: PollVoter = {
+        id: `v-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        label,
+        votes,
+      };
+      if (existingIdx >= 0) {
+        return prev.map((v, i) => (i === existingIdx ? nextVoter : v));
+      }
+      return [...prev, nextVoter];
+    });
+    showToast(`Recorded vote for ${label}`);
+  };
+
+  const handleMergePollLink = (rawLink: string) => {
+    const hashIdx = rawLink.indexOf('#s=');
+    const token = hashIdx >= 0 ? rawLink.slice(hashIdx + 3).trim() : rawLink.trim();
+    const decoded = decodeShareState(token);
+    if (!decoded || !decoded.pollVoters || decoded.pollVoters.length === 0) {
+      showToast('No poll votes found in that link');
+      return;
+    }
+
+    let mergedCount = 0;
+    setPollVoters((prev) => {
+      const next = [...prev];
+      for (const incoming of decoded.pollVoters ?? []) {
+        const numericVotes: Record<number, VoteChoice> = {};
+        for (const [k, choice] of Object.entries(incoming.v)) {
+          numericVotes[Number(k)] = choice;
+        }
+        const idx = next.findIndex(
+          (v) => v.label.toLowerCase() === incoming.l.toLowerCase()
+        );
+        const entry: PollVoter = {
+          id: `merged-${Date.now()}-${mergedCount}`,
+          label: incoming.l,
+          votes: numericVotes,
+        };
+        if (idx >= 0) {
+          next[idx] = entry;
+        } else {
+          next.push(entry);
+        }
+        mergedCount++;
+      }
+      return next;
+    });
+
+    showToast(`Merged ${mergedCount} friend vote${mergedCount === 1 ? '' : 's'}!`);
   };
 
   const handleCopyText = async (text: string, label: string) => {
@@ -302,27 +562,51 @@ export function FairSlotApp() {
     }
   };
 
-  const handleCopyShareLink = async () => {
+  const buildShareUrl = (forceMode?: ScheduleMode) => {
+    const effectiveMode = forceMode ?? mode;
     const encoded = encodeShareState({
       title: hangoutTitle,
       date: dateStr,
       utcMinute: utcStartMinute,
       duration: durationMinutes,
       vibe,
-      mode,
+      mode: effectiveMode,
+      cadence,
+      ...(customRotationMinutes ? { customRotationMinutes } : {}),
+      ...(effectiveMode === 'poll' || pollVoters.length > 0
+        ? {
+            pollCandidates: pollCandidates.map((c) => c.utcStartMinute),
+            pollVoters: pollVoters.map((v) => ({
+              l: v.label,
+              v: Object.fromEntries(
+                Object.entries(v.votes).map(([k, val]) => [String(k), val])
+              ),
+            })),
+          }
+        : {}),
       places: places.map((p) => ({
         c: p.city,
         t: p.tz,
         fs: p.freeStart,
         fe: p.freeEnd,
+        ...(p.weight && p.weight !== 'core' ? { w: p.weight } : {}),
+        ...(p.noSleepGuardrail ? { g: true } : {}),
       })),
     });
 
-    const url = `${window.location.origin}${window.location.pathname}#s=${encoded}`;
     window.history.replaceState(null, '', `#s=${encoded}`);
+    return `${window.location.origin}${window.location.pathname}#s=${encoded}`;
+  };
+
+  const handleCopyShareLink = async (forceMode?: ScheduleMode) => {
+    const url = buildShareUrl(forceMode);
     try {
       await navigator.clipboard.writeText(url);
-      showToast('Copied zero-database share link!');
+      showToast(
+        forceMode === 'poll'
+          ? 'Copied zero-database Poll Link!'
+          : 'Copied zero-database share link!'
+      );
     } catch {
       showToast('Updated URL hash — copy from address bar');
     }
@@ -357,6 +641,20 @@ export function FairSlotApp() {
 
         <div className="topbar-actions">
           <button
+            id="btn-toggle-command"
+            type="button"
+            className="btn btn-secondary btn-xs mono"
+            style={{ height: 32 }}
+            onClick={() => {
+              setCommandOpen((prev) => !prev);
+              setTimeout(() => commandInputRef.current?.focus(), 20);
+            }}
+            title="Quick /fairslot command bar (Shortcut: /)"
+          >
+            /fairslot
+          </button>
+
+          <button
             id="btn-toggle-clock"
             type="button"
             className="btn btn-secondary btn-xs mono"
@@ -382,7 +680,34 @@ export function FairSlotApp() {
       </header>
 
       <main className="main-wrap">
-        {/* Compact Presets + Hangout Controls Row */}
+        {/* Quick /fairslot Command Bar */}
+        {commandOpen && (
+          <form className="command-bar" onSubmit={handleRunCommand}>
+            <span className="mono command-prefix">/fairslot</span>
+            <input
+              ref={commandInputRef}
+              id="input-slash-command"
+              type="text"
+              className="command-input mono"
+              placeholder='Tangerang Bandung HCMC "Negeri Sembilan" Taipei Pasadena 2h weeknight rotate-3'
+              value={commandInput}
+              onChange={(e) => setCommandInput(e.target.value)}
+            />
+            <button type="submit" className="btn btn-primary btn-xs" style={{ height: 30 }}>
+              Run
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              style={{ height: 30 }}
+              onClick={() => setCommandOpen(false)}
+            >
+              Esc
+            </button>
+          </form>
+        )}
+
+        {/* Compact Hangout Controls Row */}
         <div className="config-bar">
           <div className="config-group">
             <input
@@ -474,6 +799,34 @@ export function FairSlotApp() {
           </div>
         </div>
 
+        {/* Upcoming DST Drift Alert Banner (auto-appears when any zone shifts within 8 weeks) */}
+        {dstAlerts.length > 0 && (
+          <div className="dst-banner" role="status">
+            <span>
+              <strong>DST Drift Alert:</strong>{' '}
+              {dstAlerts
+                .map(
+                  (a) =>
+                    `${a.placeLabel} shifts ${a.deltaMinutes > 0 ? '+' : ''}${
+                      a.deltaMinutes / 60
+                    }h on ${a.shiftDateStr} (${a.oldAbbr} → ${a.newAbbr})`
+                )
+                .join(' · ')}
+            </span>
+            <button
+              id="btn-preview-dst-date"
+              type="button"
+              className="btn btn-secondary btn-xs"
+              onClick={() => {
+                setDateStr(dstAlerts[0].shiftDateStr);
+                showToast(`Previewing post-DST date (${dstAlerts[0].shiftDateStr})`);
+              }}
+            >
+              Preview {dstAlerts[0].shiftDateStr}
+            </button>
+          </div>
+        )}
+
         {/* Compact Circadian Timeline */}
         <CircadianTimeline
           places={places}
@@ -486,28 +839,50 @@ export function FairSlotApp() {
           allSlots={allSlots}
           activeSlot={activeSlot}
           rotation={activeRotation}
+          busyIntervals={busyIntervals}
           onChangeUtcMinute={setUtcStartMinute}
-          onUpdateGroupHours={handleUpdateGroupHours}
+          onUpdateGroupConfig={handleUpdateGroupConfig}
           onRemovePlace={handleRemovePlace}
           onRemoveGroup={handleRemoveGroup}
           onAddPlace={handleAddPlace}
           onAddLocalTimezone={handleAddLocalTimezone}
+          onImportIcsFile={handleImportIcsFile}
+          onClearBusyIntervals={() => {
+            setBusyIntervals([]);
+            showToast('Cleared local .ics busy overlay');
+          }}
           onSnapToBest={handleSnapToBest}
         />
 
-        {/* Compact Bottom Analysis & Share */}
+        {/* Compact Bottom Analysis / Rotation / Poll + Share */}
         <div className="bottom-grid">
           <FairnessPanel
             groups={groups}
             mode={mode}
+            cadence={cadence}
             use24h={use24h}
             utcStartMinute={utcStartMinute}
             activeSlot={activeSlot}
             topSlots={topSlots}
+            activeRotation={activeRotation}
             rotation2={rotation2}
-            rotation3={rotation3}
+            hasCustomWeekPins={Boolean(customRotationMinutes)}
+            pollCandidates={pollCandidates}
+            pollVoters={pollVoters}
             onSelectUtcMinute={setUtcStartMinute}
-            onSwitchMode={setMode}
+            onSwitchMode={handleSwitchMode}
+            onChangeCadence={setCadence}
+            onNudgeRotationWeek={handleNudgeRotationWeek}
+            onResetRotationPins={() => {
+              setCustomRotationMinutes(null);
+              showToast('Reset rotation to auto-optimal');
+            }}
+            onAddPollVote={handleAddPollVote}
+            onRemovePollVoter={(id) =>
+              setPollVoters((prev) => prev.filter((v) => v.id !== id))
+            }
+            onMergePollLink={handleMergePollLink}
+            onCopyPollLink={() => void handleCopyShareLink('poll')}
           />
 
           <ExportPanel
@@ -515,11 +890,12 @@ export function FairSlotApp() {
             dateStr={dateStr}
             groups={groups}
             mode={mode}
+            cadence={cadence}
             activeSlot={activeSlot}
             rotation={activeRotation}
             use24h={use24h}
             onCopyText={handleCopyText}
-            onCopyShareLink={handleCopyShareLink}
+            onCopyShareLink={() => void handleCopyShareLink()}
             onToast={showToast}
           />
         </div>
@@ -527,10 +903,12 @@ export function FairSlotApp() {
 
       <footer className="app-footer">
         <span>
-          Zero database · Places sharing a timezone auto-group into one compact row.
+          Zero database · Local .ics overlay never leaves your browser · Slash API at{' '}
+          <code className="mono">/api/slash</code>.
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          Nudge: <span className="kbd">←</span> <span className="kbd">→</span> (30m)
+          <span className="kbd">/</span> Command · <span className="kbd">←</span>{' '}
+          <span className="kbd">→</span> Nudge 30m
         </span>
       </footer>
 

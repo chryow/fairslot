@@ -16,7 +16,14 @@ const jetbrainsMono = JetBrains_Mono({
   display: 'swap',
 });
 
+const siteUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL
+  ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+  : process.env.VERCEL_URL
+  ? `https://${process.env.VERCEL_URL}`
+  : 'https://fairslot.vercel.app';
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: 'FairSlot — Friend Hangout & Fair Timezone Overlap',
   description:
     'Find the best time to hang out with friends across timezones—auto-grouping places that share a clock and rotating weekly times fairly when schedules split across continents. Zero database.',
@@ -27,6 +34,20 @@ export const metadata: Metadata = {
     'timezone grouper',
     'discord hangout scheduler',
   ],
+  openGraph: {
+    title: 'FairSlot — Friend Hangout & Fair Timezone Overlap',
+    description:
+      'Auto-grouped timezones, DST drift alerts, fair multi-week rotations, and async squad polls.',
+    type: 'website',
+    images: [{ url: '/api/og', width: 1200, height: 630, alt: 'FairSlot Hangout Scheduler' }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'FairSlot — Friend Hangout & Fair Timezone Overlap',
+    description:
+      'Find fair hangout times across timezones without spamming duplicate clocks.',
+    images: ['/api/og'],
+  },
 };
 
 export const viewport: Viewport = {

@@ -1,14 +1,23 @@
 import type {
+  BusyInterval,
   CircadianBand,
+  DstDriftAlert,
   GroupSlotEvaluation,
   LocalTimeInfo,
   PlaceEntry,
   RotationPlan,
   SlotEvaluation,
   TimezoneGroup,
+  ZoneWeight,
 } from './types';
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const WEIGHT_MULTIPLIER: Record<ZoneWeight, number> = {
+  must: 1.5,
+  core: 1.0,
+  optional: 0.5,
+};
 
 /**
  * Validates that a string is a recognized IANA timezone identifier.
@@ -36,6 +45,14 @@ export function getUtcTimestamp(dateStr: string, utcMinutes: number): number {
   const day = Number.isFinite(d) && d >= 1 && d <= 31 ? d : 1;
   const safeMinutes = Number.isFinite(utcMinutes) ? utcMinutes : 0;
   return Date.UTC(year, month - 1, day, 0, 0, 0) + safeMinutes * 60_000;
+}
+
+export function addDaysToDateStr(dateStr: string, days: number): string {
+  const ms = getUtcTimestamp(dateStr, 12 * 60) + days * 86_400_000;
+  const d = new Date(ms);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(
+    d.getUTCDate()
+  ).padStart(2, '0')}`;
 }
 
 /**
@@ -77,17 +94,14 @@ export function getLocalTimeInfo(
   const minute = Number(map.minute);
   const weekday = map.weekday || '';
 
-  // Compute exact UTC offset in minutes for this timestamp
   const asUtcMs = Date.UTC(year, month - 1, day, hour, minute, 0);
   const utcOffsetMinutes = Math.round((asUtcMs - utcMs) / 60_000);
 
-  // Day delta relative to the base UTC date (e.g. -1, 0, +1)
   const [baseY, baseM, baseD] = safeBaseDate.split('-').map(Number);
   const baseMidnight = Date.UTC(baseY, baseM - 1, baseD);
   const localMidnight = Date.UTC(year, month - 1, day);
   const dayDelta = Math.round((localMidnight - baseMidnight) / 86_400_000);
 
-  // Extract concise timezone abbreviation (e.g. PST, GMT, WIB, JST)
   let tzAbbr = formatUtcOffset(utcOffsetMinutes);
   try {
     const tzFormatter = new Intl.DateTimeFormat('en-US', {
@@ -133,7 +147,9 @@ export function groupPlacesByTimezone(
   for (const place of places) {
     const safeTz = isValidIanaTimeZone(place.tz) ? place.tz : 'UTC';
     const info = getLocalTimeInfo(refUtcMs, safeTz, dateStr);
-    const key = `tz:${info.utcOffsetMinutes}:${place.freeStart}-${place.freeEnd}`;
+    const weight: ZoneWeight = place.weight ?? 'core';
+    const guardrail = Boolean(place.noSleepGuardrail);
+    const key = `tz:${info.utcOffsetMinutes}:${place.freeStart}-${place.freeEnd}:${weight}:${guardrail ? 1 : 0}`;
 
     const existing = byKey.get(key);
     if (existing) {
@@ -154,6 +170,8 @@ export function groupPlacesByTimezone(
         utcOffsetMinutes: info.utcOffsetMinutes,
         freeStart: place.freeStart,
         freeEnd: place.freeEnd,
+        weight,
+        noSleepGuardrail: guardrail,
       };
       byKey.set(key, group);
       ordered.push(group);
@@ -161,6 +179,47 @@ export function groupPlacesByTimezone(
   }
 
   return ordered;
+}
+
+/**
+ * Scans forward day-by-day over the upcoming lookahead window (default 56 days / 8 weeks)
+ * to detect DST clock shifts that will cause recurring hangouts to drift between zones.
+ */
+export function detectDstDrift(
+  groups: TimezoneGroup[],
+  dateStr: string,
+  lookaheadDays = 56
+): DstDriftAlert[] {
+  const alerts: DstDriftAlert[] = [];
+
+  for (const group of groups) {
+    const baseMs = getUtcTimestamp(dateStr, 12 * 60);
+    const baseInfo = getLocalTimeInfo(baseMs, group.tz, dateStr);
+
+    for (let dayOffset = 1; dayOffset <= lookaheadDays; dayOffset++) {
+      const candidateDate = addDaysToDateStr(dateStr, dayOffset);
+      const candidateMs = getUtcTimestamp(candidateDate, 12 * 60);
+      const candidateInfo = getLocalTimeInfo(candidateMs, group.tz, candidateDate);
+
+      if (candidateInfo.utcOffsetMinutes !== baseInfo.utcOffsetMinutes) {
+        alerts.push({
+          groupId: group.id,
+          placeLabel: formatGroupLabel(group),
+          tz: group.tz,
+          shiftDateStr: candidateDate,
+          weekOffset: Math.max(1, Math.ceil(dayOffset / 7)),
+          oldOffsetMinutes: baseInfo.utcOffsetMinutes,
+          newOffsetMinutes: candidateInfo.utcOffsetMinutes,
+          deltaMinutes: candidateInfo.utcOffsetMinutes - baseInfo.utcOffsetMinutes,
+          oldAbbr: baseInfo.tzAbbr,
+          newAbbr: candidateInfo.tzAbbr,
+        });
+        break;
+      }
+    }
+  }
+
+  return alerts.sort((a, b) => a.shiftDateStr.localeCompare(b.shiftDateStr));
 }
 
 export function formatGroupLabel(group: TimezoneGroup, expanded = false): string {
@@ -205,6 +264,11 @@ export function formatHourShort(hourFloat: number, use24h: boolean): string {
   return h < 12 ? `${h}a` : `${h - 12}p`;
 }
 
+export function isDeepSleepHour(hourFloat: number): boolean {
+  const h = ((hourFloat % 24) + 24) % 24;
+  return h >= 1 && h < 7;
+}
+
 /**
  * Evaluates hangout comfort (0..100) for a given local hour float against a place's free window.
  */
@@ -215,12 +279,10 @@ export function evaluateLocalInstant(
 ): { band: CircadianBand; comfort: number; label: string } {
   const h = ((hourFloat % 24) + 24) % 24;
 
-  // Prime hangout hours
   if (h >= freeStart && h <= freeEnd) {
     return { band: 'core', comfort: 100, label: 'Prime hangout' };
   }
 
-  // Mild early stretch (up to 1.5h before freeStart, but not during deep sleep)
   if (h >= Math.max(7, freeStart - 1.5) && h < freeStart) {
     const span = Math.max(0.5, freeStart - Math.max(7, freeStart - 1.5));
     const ratio = (h - Math.max(7, freeStart - 1.5)) / span;
@@ -231,7 +293,6 @@ export function evaluateLocalInstant(
     };
   }
 
-  // Mild late stretch (up to 1h after freeEnd, up to 24:00)
   const lateStretchEnd = Math.min(24, freeEnd + 1);
   if (h > freeEnd && h <= lateStretchEnd) {
     const span = Math.max(0.5, lateStretchEnd - freeEnd);
@@ -243,7 +304,6 @@ export function evaluateLocalInstant(
     };
   }
 
-  // Daytime / early morning outside free window (07:00 to stretch-early)
   if (h >= 7 && h < Math.max(7, freeStart - 1.5)) {
     const span = Math.max(0.5, Math.max(7, freeStart - 1.5) - 7);
     const ratio = (h - 7) / span;
@@ -254,12 +314,10 @@ export function evaluateLocalInstant(
     };
   }
 
-  // Late night (after freeEnd+1 up to 01:00)
   if (h > lateStretchEnd || h < 1) {
     return { band: 'evening', comfort: 22, label: 'Late night' };
   }
 
-  // Deep sleep (01:00 to 07:00)
   if (h >= 6 && h < 7) {
     return { band: 'night', comfort: 14, label: 'Crack of dawn' };
   }
@@ -267,13 +325,15 @@ export function evaluateLocalInstant(
 }
 
 /**
- * Scores a single hangout slot across all deduplicated timezone groups.
+ * Scores a single hangout slot across all deduplicated timezone groups,
+ * respecting zone priority weights, hard sleep guardrails, and optional local .ics busy overlays.
  */
 export function evaluateSlot(
   groups: TimezoneGroup[],
   dateStr: string,
   utcStartMinute: number,
-  durationMinutes: number
+  durationMinutes: number,
+  busyIntervals: BusyInterval[] = []
 ): SlotEvaluation {
   const startUtcMs = getUtcTimestamp(dateStr, utcStartMinute);
   const midUtcMs = startUtcMs + (durationMinutes / 2) * 60_000;
@@ -284,28 +344,48 @@ export function evaluateSlot(
     const mid = getLocalTimeInfo(midUtcMs, group.tz, dateStr);
     const end = getLocalTimeInfo(endUtcMs, group.tz, dateStr);
 
+    const endCheckHour = ((end.hourFloat - 0.01) % 24 + 24) % 24;
     const sEval = evaluateLocalInstant(start.hourFloat, group.freeStart, group.freeEnd);
     const mEval = evaluateLocalInstant(mid.hourFloat, group.freeStart, group.freeEnd);
-    const eEval = evaluateLocalInstant(
-      Math.max(0, end.hourFloat - 0.01),
-      group.freeStart,
-      group.freeEnd
-    );
+    const eEval = evaluateLocalInstant(endCheckHour, group.freeStart, group.freeEnd);
 
     const worst = [sEval, mEval, eEval].reduce((a, b) =>
       b.comfort < a.comfort ? b : a
     );
-    const weightedComfort = Math.round(
+    let weightedComfort = Math.round(
       worst.comfort * 0.72 + ((sEval.comfort + mEval.comfort + eEval.comfort) / 3) * 0.28
     );
+
+    const guardrailViolated =
+      group.noSleepGuardrail &&
+      (isDeepSleepHour(start.hourFloat) ||
+        isDeepSleepHour(mid.hourFloat) ||
+        isDeepSleepHour(endCheckHour));
+
+    const hasBusyConflict = busyIntervals.some(
+      (b) =>
+        b.groupId === group.id &&
+        b.startUtcMs < endUtcMs &&
+        b.endUtcMs > startUtcMs
+    );
+
+    if (hasBusyConflict) {
+      weightedComfort = Math.min(weightedComfort, 28);
+    }
 
     return {
       groupId: group.id,
       start,
       end,
-      band: worst.band,
+      band: hasBusyConflict ? 'evening' : worst.band,
       comfort: Math.max(0, Math.min(100, weightedComfort)),
-      label: worst.label,
+      label: hasBusyConflict
+        ? 'Busy (.ics)'
+        : guardrailViolated
+        ? 'Guardrail hit'
+        : worst.label,
+      guardrailViolated,
+      hasBusyConflict,
     };
   });
 
@@ -318,28 +398,49 @@ export function evaluateSlot(
       minComfort: 0,
       maxComfort: 0,
       fairnessScore: 0,
+      guardrailViolations: 0,
+      busyConflicts: 0,
       verdict: 'Sleep Zone',
     };
   }
 
-  const comforts = evaluations.map((e) => e.comfort);
-  const averageComfort = Math.round(
-    comforts.reduce((sum, c) => sum + c, 0) / comforts.length
-  );
-  const minComfort = Math.min(...comforts);
-  const maxComfort = Math.max(...comforts);
+  let weightSum = 0;
+  let weightedTotal = 0;
+  const requiredComforts: number[] = [];
+  const allComforts: number[] = [];
+
+  evaluations.forEach((ev, idx) => {
+    const w = WEIGHT_MULTIPLIER[groups[idx]?.weight ?? 'core'];
+    weightSum += w;
+    weightedTotal += ev.comfort * w;
+    allComforts.push(ev.comfort);
+    if ((groups[idx]?.weight ?? 'core') !== 'optional') {
+      requiredComforts.push(ev.comfort);
+    }
+  });
+
+  const activePool = requiredComforts.length > 0 ? requiredComforts : allComforts;
+  const averageComfort = Math.round(weightedTotal / Math.max(weightSum, 0.1));
+  const minComfort = Math.min(...activePool);
+  const maxComfort = Math.max(...activePool);
   const spread = maxComfort - minComfort;
 
-  const fairnessScore = Math.max(
-    0,
-    Math.min(
-      100,
-      Math.round(averageComfort * 0.55 + minComfort * 0.45 - spread * 0.08)
-    )
+  const guardrailViolations = evaluations.filter((e) => e.guardrailViolated).length;
+  const busyConflicts = evaluations.filter((e) => e.hasBusyConflict).length;
+
+  const rawFairness = Math.round(
+    averageComfort * 0.55 +
+      minComfort * 0.45 -
+      spread * 0.08 -
+      guardrailViolations * 35 -
+      busyConflicts * 15
   );
+  const fairnessScore = Math.max(0, Math.min(100, rawFairness));
 
   let verdict: SlotEvaluation['verdict'] = 'Sleep Zone';
-  if (minComfort >= 85) {
+  if (guardrailViolations > 0) {
+    verdict = 'Sleep Zone';
+  } else if (minComfort >= 85 && busyConflicts === 0) {
     verdict = 'Golden Hangout';
   } else if (minComfort >= 55 && averageComfort >= 72) {
     verdict = 'Balanced Stretch';
@@ -355,6 +456,8 @@ export function evaluateSlot(
     minComfort,
     maxComfort,
     fairnessScore,
+    guardrailViolations,
+    busyConflicts,
     verdict,
   };
 }
@@ -365,23 +468,27 @@ export function evaluateSlot(
 export function evaluateFullDay(
   groups: TimezoneGroup[],
   dateStr: string,
-  durationMinutes: number
+  durationMinutes: number,
+  busyIntervals: BusyInterval[] = []
 ): SlotEvaluation[] {
   const slots: SlotEvaluation[] = [];
   for (let m = 0; m < 1440; m += 30) {
-    slots.push(evaluateSlot(groups, dateStr, m, durationMinutes));
+    slots.push(evaluateSlot(groups, dateStr, m, durationMinutes, busyIntervals));
   }
   return slots;
 }
 
 /**
- * Finds the top distinct hangout slots ranked by Fairness Score.
+ * Finds the top distinct hangout slots ranked by Fairness Score (preferring zero guardrail violations).
  */
 export function findBestSingleSlots(
   allSlots: SlotEvaluation[],
   count = 3
 ): SlotEvaluation[] {
   const sorted = [...allSlots].sort((a, b) => {
+    if (a.guardrailViolations !== b.guardrailViolations) {
+      return a.guardrailViolations - b.guardrailViolations;
+    }
     if (b.fairnessScore !== a.fairnessScore) return b.fairnessScore - a.fairnessScore;
     if (b.minComfort !== a.minComfort) return b.minComfort - a.minComfort;
     return b.averageComfort - a.averageComfort;
@@ -403,31 +510,89 @@ export function findBestSingleSlots(
 }
 
 /**
- * Fair Rotation Optimizer:
- * Finds a 2-week or 3-week rotating set of hangout times that maximizes the
- * minimum per-timezone-group cycle average comfort.
+ * Builds a RotationPlan summary from an explicit list of SlotEvaluations (used for both
+ * auto-solved rotations and user-pinned / manually nudged weeks).
+ */
+export function buildRotationPlanFromSlots(
+  groups: TimezoneGroup[],
+  orderedSlots: SlotEvaluation[],
+  bestSingleMin: number,
+  cycleWeeks: 2 | 3 | 4
+): RotationPlan {
+  const perGroupCycleAverage: Record<string, number> = {};
+  let minGroupCycleAverage = 100;
+  let sumAll = 0;
+  let requiredCount = 0;
+
+  groups.forEach((group, idx) => {
+    const avg = Math.round(
+      orderedSlots.reduce((acc, s) => acc + (s.groups[idx]?.comfort ?? 0), 0) /
+        Math.max(orderedSlots.length, 1)
+    );
+    perGroupCycleAverage[group.id] = avg;
+    if (group.weight !== 'optional') {
+      if (avg < minGroupCycleAverage) minGroupCycleAverage = avg;
+      requiredCount++;
+    }
+    sumAll += avg;
+  });
+
+  if (requiredCount === 0 && groups.length > 0) {
+    minGroupCycleAverage = Math.min(...Object.values(perGroupCycleAverage));
+  }
+
+  const overallCycleAverage =
+    groups.length > 0 ? Math.round(sumAll / groups.length) : 0;
+
+  return {
+    cycleWeeks,
+    slots: orderedSlots,
+    perGroupCycleAverage,
+    minGroupCycleAverage: groups.length > 0 ? minGroupCycleAverage : 0,
+    overallCycleAverage,
+    equityGainVsBestSingle: Math.max(0, minGroupCycleAverage - bestSingleMin),
+  };
+}
+
+/**
+ * Fair Rotation Optimizer (supports 2-week, 3-week, and 4-week cycles):
+ * Maximizes the minimum per-timezone-group cycle average comfort while honoring
+ * zone weights and hard sleep guardrails.
  */
 export function solveFairRotation(
   groups: TimezoneGroup[],
   allSlots: SlotEvaluation[],
-  cycleWeeks: 2 | 3
+  cycleWeeks: 2 | 3 | 4
 ): RotationPlan {
   const bestSingle = findBestSingleSlots(allSlots, 1)[0];
   const bestSingleMin = bestSingle?.minComfort ?? 0;
 
-  const candidates = [...allSlots]
-    .sort((a, b) => b.averageComfort - a.averageComfort)
-    .slice(0, cycleWeeks === 3 ? 22 : 36);
+  // Prefer slots with 0 guardrail violations; fall back to full pool if none exist
+  const cleanSlots = allSlots.filter((s) => s.guardrailViolations === 0);
+  const pool = cleanSlots.length >= cycleWeeks ? cleanSlots : allSlots;
 
-  let bestCombo: SlotEvaluation[] = [];
-  let bestObjective = -Infinity;
+  const limit = cycleWeeks === 4 ? 14 : cycleWeeks === 3 ? 20 : 32;
+  const candidates = [...pool]
+    .sort((a, b) => b.averageComfort - a.averageComfort)
+    .slice(0, limit);
+
+  const requiredIndices = groups
+    .map((g, i) => (g.weight !== 'optional' ? i : -1))
+    .filter((i) => i >= 0);
+  const evalIndices =
+    requiredIndices.length > 0 ? requiredIndices : groups.map((_, i) => i);
 
   const evaluateCombo = (combo: SlotEvaluation[]) => {
     let minAvg = Infinity;
     let totalAvg = 0;
     let maxAvg = -Infinity;
+    let guardrailPenalty = 0;
 
-    for (let idx = 0; idx < groups.length; idx++) {
+    for (const slot of combo) {
+      guardrailPenalty += slot.guardrailViolations * 40;
+    }
+
+    for (const idx of evalIndices) {
       let sum = 0;
       for (const slot of combo) {
         sum += slot.groups[idx]?.comfort ?? 0;
@@ -438,81 +603,49 @@ export function solveFairRotation(
       totalAvg += avg;
     }
 
-    const overallAvg = groups.length > 0 ? totalAvg / groups.length : 0;
+    const overallAvg = evalIndices.length > 0 ? totalAvg / evalIndices.length : 0;
     const spread = maxAvg - minAvg;
 
-    return minAvg * 1.55 + overallAvg * 0.75 - spread * 0.35;
+    return minAvg * 1.55 + overallAvg * 0.75 - spread * 0.35 - guardrailPenalty;
   };
 
-  const isDistinctEnough = (a: SlotEvaluation, b: SlotEvaluation) => {
+  const isDistinctEnough = (a: SlotEvaluation, b: SlotEvaluation, minGap: number) => {
     const diff = Math.abs(a.utcStartMinute - b.utcStartMinute);
     const wrapDiff = Math.min(diff, 1440 - diff);
-    return wrapDiff >= 120;
+    return wrapDiff >= minGap;
   };
 
-  if (cycleWeeks === 2) {
-    for (let i = 0; i < candidates.length; i++) {
-      for (let j = i + 1; j < candidates.length; j++) {
-        if (!isDistinctEnough(candidates[i], candidates[j])) continue;
-        const combo = [candidates[i], candidates[j]];
-        const obj = evaluateCombo(combo);
-        if (obj > bestObjective) {
-          bestObjective = obj;
-          bestCombo = combo;
-        }
+  const minGap = cycleWeeks === 4 ? 90 : 120;
+  let bestCombo: SlotEvaluation[] = [];
+  let bestObjective = -Infinity;
+
+  const search = (startIdx: number, chosen: SlotEvaluation[]) => {
+    if (chosen.length === cycleWeeks) {
+      const obj = evaluateCombo(chosen);
+      if (obj > bestObjective) {
+        bestObjective = obj;
+        bestCombo = [...chosen];
+      }
+      return;
+    }
+
+    const remaining = cycleWeeks - chosen.length;
+    for (let i = startIdx; i <= candidates.length - remaining; i++) {
+      const cand = candidates[i];
+      if (chosen.every((prev) => isDistinctEnough(prev, cand, minGap))) {
+        chosen.push(cand);
+        search(i + 1, chosen);
+        chosen.pop();
       }
     }
-  } else {
-    for (let i = 0; i < candidates.length; i++) {
-      for (let j = i + 1; j < candidates.length; j++) {
-        if (!isDistinctEnough(candidates[i], candidates[j])) continue;
-        for (let k = j + 1; k < candidates.length; k++) {
-          if (
-            !isDistinctEnough(candidates[i], candidates[k]) ||
-            !isDistinctEnough(candidates[j], candidates[k])
-          ) {
-            continue;
-          }
-          const combo = [candidates[i], candidates[j], candidates[k]];
-          const obj = evaluateCombo(combo);
-          if (obj > bestObjective) {
-            bestObjective = obj;
-            bestCombo = combo;
-          }
-        }
-      }
-    }
-  }
+  };
+
+  search(0, []);
 
   if (bestCombo.length === 0 && bestSingle) {
     bestCombo = Array.from({ length: cycleWeeks }, () => bestSingle);
   }
 
   const ordered = [...bestCombo].sort((a, b) => a.utcStartMinute - b.utcStartMinute);
-
-  const perGroupCycleAverage: Record<string, number> = {};
-  let minGroupCycleAverage = 100;
-  let sumAll = 0;
-
-  groups.forEach((group, idx) => {
-    const avg = Math.round(
-      ordered.reduce((acc, s) => acc + (s.groups[idx]?.comfort ?? 0), 0) /
-        Math.max(ordered.length, 1)
-    );
-    perGroupCycleAverage[group.id] = avg;
-    if (avg < minGroupCycleAverage) minGroupCycleAverage = avg;
-    sumAll += avg;
-  });
-
-  const overallCycleAverage =
-    groups.length > 0 ? Math.round(sumAll / groups.length) : 0;
-
-  return {
-    cycleWeeks,
-    slots: ordered,
-    perGroupCycleAverage,
-    minGroupCycleAverage: groups.length > 0 ? minGroupCycleAverage : 0,
-    overallCycleAverage,
-    equityGainVsBestSingle: Math.max(0, minGroupCycleAverage - bestSingleMin),
-  };
+  return buildRotationPlanFromSlots(groups, ordered, bestSingleMin, cycleWeeks);
 }

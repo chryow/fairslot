@@ -2,17 +2,27 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  buildGoogleCalendarUrl,
+  buildOutlookCalendarUrl,
   formatChatInvite,
   formatMarkdownSchedule,
   generateIcsCalendar,
+  isRotationMode,
 } from '@/lib/exports';
-import type { RotationPlan, SlotEvaluation, TimezoneGroup } from '@/lib/types';
+import type {
+  RotationCadence,
+  RotationPlan,
+  ScheduleMode,
+  SlotEvaluation,
+  TimezoneGroup,
+} from '@/lib/types';
 
 interface ExportPanelProps {
   hangoutTitle: string;
   dateStr: string;
   groups: TimezoneGroup[];
-  mode: 'single' | 'rotate-2' | 'rotate-3';
+  mode: ScheduleMode;
+  cadence: RotationCadence;
   activeSlot: SlotEvaluation;
   rotation: RotationPlan | null;
   use24h: boolean;
@@ -26,6 +36,7 @@ export function ExportPanel({
   dateStr,
   groups,
   mode,
+  cadence,
   activeSlot,
   rotation,
   use24h,
@@ -54,9 +65,40 @@ export function ExportPanel({
       mode,
       activeSlot,
       rotation,
-      use24h
+      use24h,
+      cadence
     );
-  }, [format, hangoutTitle, dateStr, groups, mode, activeSlot, rotation, use24h]);
+  }, [format, hangoutTitle, dateStr, groups, mode, activeSlot, rotation, use24h, cadence]);
+
+  const googleCalUrl = useMemo(
+    () =>
+      buildGoogleCalendarUrl(
+        hangoutTitle,
+        dateStr,
+        groups,
+        mode,
+        activeSlot,
+        rotation,
+        use24h,
+        cadence
+      ),
+    [hangoutTitle, dateStr, groups, mode, activeSlot, rotation, use24h, cadence]
+  );
+
+  const outlookCalUrl = useMemo(
+    () =>
+      buildOutlookCalendarUrl(
+        hangoutTitle,
+        dateStr,
+        groups,
+        mode,
+        activeSlot,
+        rotation,
+        use24h,
+        cadence
+      ),
+    [hangoutTitle, dateStr, groups, mode, activeSlot, rotation, use24h, cadence]
+  );
 
   const handleDownloadIcs = () => {
     const ics = generateIcsCalendar(
@@ -66,14 +108,15 @@ export function ExportPanel({
       mode,
       activeSlot,
       rotation,
-      use24h
+      use24h,
+      cadence
     );
     const slug = (hangoutTitle || 'fairslot-hangout')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 40);
-    const filename = `${slug || 'hangout'}${mode !== 'single' ? `-${mode}` : ''}.ics`;
+    const filename = `${slug || 'hangout'}${isRotationMode(mode) ? `-${mode}` : ''}.ics`;
     const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -142,8 +185,31 @@ export function ExportPanel({
             className="btn btn-secondary"
             onClick={handleDownloadIcs}
           >
-            Download .ics {mode !== 'single' ? 'Rotation' : 'Invite'}
+            Download .ics {isRotationMode(mode) ? 'Rotation' : 'Invite'}
           </button>
+        </div>
+
+        <div className="export-actions">
+          <a
+            id="link-google-cal"
+            href={googleCalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-secondary btn-xs"
+            style={{ height: 32, textDecoration: 'none' }}
+          >
+            + Google Calendar
+          </a>
+          <a
+            id="link-outlook-cal"
+            href={outlookCalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-secondary btn-xs"
+            style={{ height: 32, textDecoration: 'none' }}
+          >
+            + Outlook Web
+          </a>
         </div>
 
         <button

@@ -64,9 +64,9 @@ describe('RFC 5545 .ics export & injection protection', () => {
     const rrules = ics.split('\r\n').filter((line) => line === 'RRULE:FREQ=WEEKLY;INTERVAL=3');
     expect(vevents).toHaveLength(3);
     expect(rrules).toHaveLength(3);
-    expect(ics).toContain('(Rotation Week 1/3)');
-    expect(ics).toContain('(Rotation Week 2/3)');
-    expect(ics).toContain('(Rotation Week 3/3)');
+    expect(ics).toContain('(Rotation 1/3)');
+    expect(ics).toContain('(Rotation 2/3)');
+    expect(ics).toContain('(Rotation 3/3)');
   });
 
   it('prevents CRLF and VEVENT property injection via untrusted titles and place names', () => {
@@ -80,6 +80,8 @@ describe('RFC 5545 .ics export & injection protection', () => {
         utcOffsetMinutes: 0,
         freeStart: 10,
         freeEnd: 23,
+        weight: 'core',
+        noSleepGuardrail: false,
       },
     ];
     const slot = evaluateSlot(hostileGroups, '2026-12-05', 600, 60);
@@ -110,6 +112,7 @@ describe('Zero-database URL hash encoding & security validation', () => {
       duration: 60,
       vibe: 'weekend' as const,
       mode: 'rotate-2' as const,
+      cadence: 'weekly' as const,
       places: [
         { c: 'Tangerang', t: 'Asia/Jakarta', fs: 10, fe: 23 },
         { c: 'Pasadena, CA', t: 'America/Los_Angeles', fs: 10, fe: 23 },

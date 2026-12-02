@@ -5,10 +5,14 @@ import {
   isValidIanaTimeZone,
 } from './timezone-engine';
 import type {
+  RotationCadence,
   RotationPlan,
+  ScheduleMode,
   SharePayload,
   SlotEvaluation,
   TimezoneGroup,
+  VoteChoice,
+  ZoneWeight,
 } from './types';
 
 function formatDayBadge(delta: number): string {
@@ -34,19 +38,24 @@ function formatHumanDate(dateStr: string): string {
   }).format(dt);
 }
 
+export function isRotationMode(mode: ScheduleMode): boolean {
+  return mode === 'rotate-2' || mode === 'rotate-3' || mode === 'rotate-4';
+}
+
 export function formatChatInvite(
   hangoutTitle: string,
   dateStr: string,
   groups: TimezoneGroup[],
-  mode: 'single' | 'rotate-2' | 'rotate-3',
+  mode: ScheduleMode,
   activeSlot: SlotEvaluation,
   rotation: RotationPlan | null,
-  use24h: boolean
+  use24h: boolean,
+  cadence: RotationCadence = 'weekly'
 ): string {
   const title = hangoutTitle.trim() || 'Squad Hangout';
   const dur = formatDurationHuman(activeSlot.durationMinutes);
 
-  if (mode === 'single' || !rotation) {
+  if (!isRotationMode(mode) || !rotation) {
     const lines = [
       `**${title}** — ${formatHumanDate(dateStr)} (${dur} · Fairness ${activeSlot.fairnessScore}/100)`,
     ];
@@ -62,12 +71,13 @@ export function formatChatInvite(
     return lines.join('\n');
   }
 
+  const cadenceTag = cadence === 'biweekly' ? 'Bi-Weekly' : 'Weekly';
   const lines = [
-    `**${title}** — ${rotation.cycleWeeks}-Week Fair Rotation (${dur} · Min Fairness ${rotation.minGroupCycleAverage}/100)`,
+    `**${title}** — ${rotation.cycleWeeks}-Slot ${cadenceTag} Rotation (${dur} · Min Fairness ${rotation.minGroupCycleAverage}/100)`,
   ];
 
   rotation.slots.forEach((slot, wIdx) => {
-    lines.push('', `**Week ${wIdx + 1}** (Avg ${slot.averageComfort}/100):`);
+    lines.push('', `**Slot ${wIdx + 1}** (Avg ${slot.averageComfort}/100):`);
     slot.groups.forEach((ev, idx) => {
       const g = groups[idx];
       if (!g) return;
@@ -85,7 +95,7 @@ export function formatMarkdownSchedule(
   hangoutTitle: string,
   dateStr: string,
   groups: TimezoneGroup[],
-  mode: 'single' | 'rotate-2' | 'rotate-3',
+  mode: ScheduleMode,
   activeSlot: SlotEvaluation,
   rotation: RotationPlan | null,
   use24h: boolean
@@ -93,7 +103,7 @@ export function formatMarkdownSchedule(
   const title = hangoutTitle.trim() || 'Squad Hangout';
   const dur = formatDurationHuman(activeSlot.durationMinutes);
 
-  if (mode === 'single' || !rotation) {
+  if (!isRotationMode(mode) || !rotation) {
     const rows = activeSlot.groups.map((ev, idx) => {
       const g = groups[idx];
       const startStr = formatClock(ev.start.hour, ev.start.minute, use24h);
@@ -142,6 +152,10 @@ function toIcsUtcStamp(ms: number): string {
   )}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`;
 }
 
+function toIsoUtcStamp(ms: number): string {
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
 function escapeIcsText(text: string): string {
   return text
     .replace(/\r/g, '')
@@ -154,31 +168,33 @@ function escapeIcsText(text: string): string {
 
 /**
  * Generates an RFC 5545 .ics calendar file.
- * In Fair Rotation mode, creates distinct recurring events spaced 7 days apart with INTERVAL=2 or 3.
+ * Supports Single hangouts and 2/3/4-week rotations with Weekly or Bi-Weekly cadence.
  */
 export function generateIcsCalendar(
   hangoutTitle: string,
   dateStr: string,
   groups: TimezoneGroup[],
-  mode: 'single' | 'rotate-2' | 'rotate-3',
+  mode: ScheduleMode,
   activeSlot: SlotEvaluation,
   rotation: RotationPlan | null,
-  use24h: boolean
+  use24h: boolean,
+  cadence: RotationCadence = 'weekly'
 ): string {
   const stripBreaks = (s: string) => s.replace(/[\r\n]+/g, ' ').trim();
   const title = (stripBreaks(hangoutTitle) || 'Squad Hangout').slice(0, 100);
   const nowStamp = toIcsUtcStamp(Date.now());
-  const slotsToExport =
-    mode === 'single' || !rotation ? [activeSlot] : rotation.slots;
-  const isRotating = mode !== 'single' && rotation !== null;
+  const isRotating = isRotationMode(mode) && rotation !== null;
+  const slotsToExport = isRotating ? rotation.slots : [activeSlot];
+  const weekStepDays = cadence === 'biweekly' ? 14 : 7;
+  const rruleInterval = slotsToExport.length * (cadence === 'biweekly' ? 2 : 1);
 
   const events = slotsToExport.map((slot, weekIdx) => {
-    const weekOffsetMs = weekIdx * 7 * 86_400_000;
+    const weekOffsetMs = weekIdx * weekStepDays * 86_400_000;
     const startMs = getUtcTimestamp(dateStr, slot.utcStartMinute) + weekOffsetMs;
     const endMs = startMs + slot.durationMinutes * 60_000;
 
     const summary = isRotating
-      ? `${title} (Rotation Week ${weekIdx + 1}/${slotsToExport.length})`
+      ? `${title} (Rotation ${weekIdx + 1}/${slotsToExport.length})`
       : title;
 
     const descLines = [
@@ -198,9 +214,7 @@ export function generateIcsCalendar(
       `DTSTAMP:${nowStamp}`,
       `DTSTART:${toIcsUtcStamp(startMs)}`,
       `DTEND:${toIcsUtcStamp(endMs)}`,
-      ...(isRotating
-        ? [`RRULE:FREQ=WEEKLY;INTERVAL=${slotsToExport.length}`]
-        : []),
+      ...(isRotating ? [`RRULE:FREQ=WEEKLY;INTERVAL=${rruleInterval}`] : []),
       `SUMMARY:${escapeIcsText(summary)}`,
       `DESCRIPTION:${escapeIcsText(descLines.join('\n'))}`,
       'END:VEVENT',
@@ -220,15 +234,96 @@ export function generateIcsCalendar(
   ].join('\r\n');
 }
 
+/**
+ * Builds a 1-click Google Calendar event template deep link.
+ */
+export function buildGoogleCalendarUrl(
+  hangoutTitle: string,
+  dateStr: string,
+  groups: TimezoneGroup[],
+  mode: ScheduleMode,
+  activeSlot: SlotEvaluation,
+  rotation: RotationPlan | null,
+  use24h: boolean,
+  cadence: RotationCadence = 'weekly'
+): string {
+  const targetSlot = isRotationMode(mode) && rotation?.slots[0] ? rotation.slots[0] : activeSlot;
+  const startMs = getUtcTimestamp(dateStr, targetSlot.utcStartMinute);
+  const endMs = startMs + targetSlot.durationMinutes * 60_000;
+  const title = (hangoutTitle.trim() || 'Squad Hangout').slice(0, 100);
+  const details = formatChatInvite(
+    title,
+    dateStr,
+    groups,
+    mode,
+    activeSlot,
+    rotation,
+    use24h,
+    cadence
+  ).replace(/\*\*/g, '');
+
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: title,
+    dates: `${toIcsUtcStamp(startMs)}/${toIcsUtcStamp(endMs)}`,
+    details,
+  });
+
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+/**
+ * Builds a 1-click Outlook Web calendar compose deep link.
+ */
+export function buildOutlookCalendarUrl(
+  hangoutTitle: string,
+  dateStr: string,
+  groups: TimezoneGroup[],
+  mode: ScheduleMode,
+  activeSlot: SlotEvaluation,
+  rotation: RotationPlan | null,
+  use24h: boolean,
+  cadence: RotationCadence = 'weekly'
+): string {
+  const targetSlot = isRotationMode(mode) && rotation?.slots[0] ? rotation.slots[0] : activeSlot;
+  const startMs = getUtcTimestamp(dateStr, targetSlot.utcStartMinute);
+  const endMs = startMs + targetSlot.durationMinutes * 60_000;
+  const title = (hangoutTitle.trim() || 'Squad Hangout').slice(0, 100);
+  const body = formatChatInvite(
+    title,
+    dateStr,
+    groups,
+    mode,
+    activeSlot,
+    rotation,
+    use24h,
+    cadence
+  ).replace(/\*\*/g, '');
+
+  const params = new URLSearchParams({
+    path: '/calendar/action/compose',
+    rru: 'addevent',
+    subject: title,
+    startdt: toIsoUtcStamp(startMs),
+    enddt: toIsoUtcStamp(endMs),
+    body,
+  });
+
+  return `https://outlook.live.com/calendar/0/deeplink/compose?${params.toString()}`;
+}
+
 function sanitizeLabel(input: unknown, fallback: string, maxLen: number): string {
   if (typeof input !== 'string') return fallback;
   const cleaned = input.replace(/[\x00-\x1F\x7F]/g, '').trim().slice(0, maxLen);
   return cleaned || fallback;
 }
 
-const MAX_SHARE_HASH_LENGTH = 4096;
+const MAX_SHARE_HASH_LENGTH = 8192;
 const SHARE_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ALLOWED_DURATIONS = [30, 60, 120, 180];
+const ALLOWED_MODES: ScheduleMode[] = ['single', 'rotate-2', 'rotate-3', 'rotate-4', 'poll'];
+const ALLOWED_WEIGHTS: ZoneWeight[] = ['must', 'core', 'optional'];
+const ALLOWED_VOTES: VoteChoice[] = ['yes', 'stretch', 'no'];
 
 export function encodeShareState(payload: SharePayload): string {
   const json = JSON.stringify(payload);
@@ -267,12 +362,18 @@ export function decodeShareState(encoded: string): SharePayload | null {
         const rawFe = typeof p.fe === 'number' && Number.isFinite(p.fe) ? p.fe : 23;
         const fs = Math.max(0, Math.min(22, Math.round(rawFs * 2) / 2));
         const fe = Math.max(fs + 1, Math.min(24, Math.round(rawFe * 2) / 2));
+        const w =
+          typeof p.w === 'string' && ALLOWED_WEIGHTS.includes(p.w as ZoneWeight)
+            ? (p.w as ZoneWeight)
+            : undefined;
 
         return {
           c: sanitizeLabel(p.c, tz.split('/').pop()?.replace(/_/g, ' ') || 'UTC', 48),
           t: tz,
           fs,
           fe,
+          ...(w ? { w } : {}),
+          ...(p.g === true ? { g: true } : {}),
         };
       });
 
@@ -280,22 +381,62 @@ export function decodeShareState(encoded: string): SharePayload | null {
       return null;
     }
 
+    const customRotationMinutes = Array.isArray(parsed.customRotationMinutes)
+      ? parsed.customRotationMinutes
+          .slice(0, 4)
+          .filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
+          .map((n) => ((Math.round(n / 30) * 30) % 1440 + 1440) % 1440)
+      : undefined;
+
+    const pollCandidates = Array.isArray(parsed.pollCandidates)
+      ? parsed.pollCandidates
+          .slice(0, 4)
+          .filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
+          .map((n) => ((Math.round(n / 30) * 30) % 1440 + 1440) % 1440)
+      : undefined;
+
+    const pollVoters = Array.isArray(parsed.pollVoters)
+      ? parsed.pollVoters
+          .slice(0, 20)
+          .filter((v): v is { l: string; v: Record<string, VoteChoice> } => Boolean(v && typeof v === 'object'))
+          .map((voter, idx) => {
+            const cleanVotes: Record<string, VoteChoice> = {};
+            if (voter.v && typeof voter.v === 'object') {
+              for (const [k, choice] of Object.entries(voter.v)) {
+                if (/^\d{1,4}$/.test(k) && ALLOWED_VOTES.includes(choice)) {
+                  cleanVotes[k] = choice;
+                }
+              }
+            }
+            return {
+              l: sanitizeLabel(voter.l, `Friend ${idx + 1}`, 32),
+              v: cleanVotes,
+            };
+          })
+      : undefined;
+
     return {
       title: sanitizeLabel(parsed.title, 'Squad Hangout', 80),
       date: typeof parsed.date === 'string' && SHARE_DATE_RE.test(parsed.date) ? parsed.date : '',
       utcMinute:
         typeof parsed.utcMinute === 'number' && Number.isFinite(parsed.utcMinute)
           ? ((Math.round(parsed.utcMinute / 30) * 30) % 1440 + 1440) % 1440
-          : 180,
+          : 240,
       duration:
         typeof parsed.duration === 'number' && ALLOWED_DURATIONS.includes(parsed.duration)
           ? parsed.duration
           : 60,
       vibe: parsed.vibe === 'weeknight' ? 'weeknight' : 'weekend',
       mode:
-        parsed.mode === 'rotate-2' || parsed.mode === 'rotate-3'
-          ? parsed.mode
+        typeof parsed.mode === 'string' && ALLOWED_MODES.includes(parsed.mode as ScheduleMode)
+          ? (parsed.mode as ScheduleMode)
           : 'single',
+      cadence: parsed.cadence === 'biweekly' ? 'biweekly' : 'weekly',
+      ...(customRotationMinutes && customRotationMinutes.length > 0
+        ? { customRotationMinutes }
+        : {}),
+      ...(pollCandidates && pollCandidates.length > 0 ? { pollCandidates } : {}),
+      ...(pollVoters && pollVoters.length > 0 ? { pollVoters } : {}),
       places: validatedPlaces,
     };
   } catch {

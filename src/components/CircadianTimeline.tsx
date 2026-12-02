@@ -10,12 +10,15 @@ import {
   getUtcTimestamp,
 } from '@/lib/timezone-engine';
 import type {
+  BusyInterval,
   CircadianBand,
   CityOption,
   PlaceEntry,
   RotationPlan,
+  ScheduleMode,
   SlotEvaluation,
   TimezoneGroup,
+  ZoneWeight,
 } from '@/lib/types';
 
 interface CircadianTimelineProps {
@@ -25,16 +28,22 @@ interface CircadianTimelineProps {
   durationMinutes: number;
   utcStartMinute: number;
   use24h: boolean;
-  mode: 'single' | 'rotate-2' | 'rotate-3';
+  mode: ScheduleMode;
   allSlots: SlotEvaluation[];
   activeSlot: SlotEvaluation;
   rotation: RotationPlan | null;
+  busyIntervals: BusyInterval[];
   onChangeUtcMinute: (utcMinute: number) => void;
-  onUpdateGroupHours: (group: TimezoneGroup, freeStart: number, freeEnd: number) => void;
+  onUpdateGroupConfig: (
+    group: TimezoneGroup,
+    patch: { freeStart?: number; freeEnd?: number; weight?: ZoneWeight; noSleepGuardrail?: boolean }
+  ) => void;
   onRemovePlace: (placeId: string) => void;
   onRemoveGroup: (group: TimezoneGroup) => void;
   onAddPlace: (city: CityOption) => void;
   onAddLocalTimezone: () => void;
+  onImportIcsFile: (file: File, targetGroup: TimezoneGroup) => void;
+  onClearBusyIntervals: () => void;
   onSnapToBest: () => void;
 }
 
@@ -74,12 +83,15 @@ export function CircadianTimeline({
   allSlots,
   activeSlot,
   rotation,
+  busyIntervals,
   onChangeUtcMinute,
-  onUpdateGroupHours,
+  onUpdateGroupConfig,
   onRemovePlace,
   onRemoveGroup,
   onAddPlace,
   onAddLocalTimezone,
+  onImportIcsFile,
+  onClearBusyIntervals,
   onSnapToBest,
 }: CircadianTimelineProps) {
   const [editingHoursId, setEditingHoursId] = useState<string | null>(null);
@@ -87,6 +99,10 @@ export function CircadianTimeline({
   const [cityQuery, setCityQuery] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const draggingTrackRef = useRef<HTMLDivElement | null>(null);
+  const icsInputRef = useRef<HTMLInputElement | null>(null);
+  const icsTargetGroupRef = useRef<TimezoneGroup | null>(null);
+
+  const isRotMode = mode === 'rotate-2' || mode === 'rotate-3' || mode === 'rotate-4';
 
   const filteredCities = useMemo(() => {
     const q = cityQuery.trim().toLowerCase();
@@ -108,14 +124,14 @@ export function CircadianTimeline({
   };
 
   const handleTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (mode !== 'single') return;
+    if (isRotMode) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     draggingTrackRef.current = e.currentTarget;
     updateUtcFromPointer(e.clientX, e.currentTarget);
   };
 
   const handleTrackPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (mode !== 'single') return;
+    if (isRotMode) return;
     if (draggingTrackRef.current !== e.currentTarget) return;
     updateUtcFromPointer(e.clientX, e.currentTarget);
   };
@@ -129,35 +145,43 @@ export function CircadianTimeline({
     }
   };
 
-  // Precompute 24 hourly bands per deduplicated timezone group
   const groupRibbons = useMemo(() => {
     return groups.map((group) => {
       const hours = [];
       for (let h = 0; h < 24; h++) {
         const utcMs = getUtcTimestamp(dateStr, h * 60 + 30);
+        const hourStartMs = getUtcTimestamp(dateStr, h * 60);
+        const hourEndMs = hourStartMs + 3_600_000;
         const local = getLocalTimeInfo(utcMs, group.tz, dateStr);
         const evalRes = evaluateLocalInstant(
           local.hourFloat,
           group.freeStart,
           group.freeEnd
         );
+        const isBusy = busyIntervals.some(
+          (b) =>
+            b.groupId === group.id &&
+            b.startUtcMs < hourEndMs &&
+            b.endUtcMs > hourStartMs
+        );
         hours.push({
           utcHour: h,
           localHour: local.hour,
           band: bandClass(evalRes.band),
           isMidnight: local.hour === 0,
+          isBusy,
         });
       }
       return hours;
     });
-  }, [groups, dateStr]);
+  }, [groups, dateStr, busyIntervals]);
 
   const overlayWindows = useMemo(() => {
-    if (mode !== 'single' && rotation) {
+    if (isRotMode && rotation) {
       return rotation.slots.map((slot, idx) => ({
         key: `w-${idx + 1}`,
         label: `W${idx + 1}`,
-        variant: `w${idx + 1}` as 'w1' | 'w2' | 'w3',
+        variant: `w${(idx % 4) + 1}` as 'w1' | 'w2' | 'w3' | 'w4',
         startMin: slot.utcStartMinute,
         duration: slot.durationMinutes,
       }));
@@ -175,10 +199,10 @@ export function CircadianTimeline({
         duration: durationMinutes,
       },
     ];
-  }, [mode, rotation, utcStartMinute, durationMinutes]);
+  }, [isRotMode, rotation, utcStartMinute, durationMinutes]);
 
   const headlineScore =
-    mode !== 'single' && rotation
+    isRotMode && rotation
       ? rotation.minGroupCycleAverage
       : activeSlot.fairnessScore;
   const headlineTone = scoreTone(headlineScore);
@@ -189,8 +213,31 @@ export function CircadianTimeline({
     setDropdownOpen(false);
   };
 
+  const triggerIcsUpload = (targetGroup: TimezoneGroup) => {
+    icsTargetGroupRef.current = targetGroup;
+    icsInputRef.current?.click();
+  };
+
+  const handleIcsFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const target = icsTargetGroupRef.current ?? groups[0];
+    if (file && target) {
+      onImportIcsFile(file, target);
+    }
+    e.target.value = '';
+  };
+
   return (
     <section className="instrument-card" aria-label="Circadian timezone timeline">
+      <input
+        ref={icsInputRef}
+        id="input-ics-overlay"
+        type="file"
+        accept=".ics,text/calendar"
+        onChange={handleIcsFileChange}
+        hidden
+      />
+
       <div className="instrument-header">
         <div className="score-headline">
           <span className={`score-pill score-pill--${headlineTone}`}>
@@ -199,20 +246,26 @@ export function CircadianTimeline({
           </span>
           <div>
             <div className="verdict-title">
-              {mode !== 'single' && rotation
+              {isRotMode && rotation
                 ? `${rotation.cycleWeeks}-Week Fair Rotation Active`
                 : activeSlot.verdict}
             </div>
             <div className="verdict-sub">
-              {mode !== 'single' && rotation
-                ? `Every zone averages at least ${rotation.minGroupCycleAverage}/100${
+              {isRotMode && rotation
+                ? `Every required zone averages ≥${rotation.minGroupCycleAverage}/100${
                     rotation.equityGainVsBestSingle > 0
-                      ? ` (+${rotation.equityGainVsBestSingle} pts fairer than any fixed time)`
+                      ? ` (+${rotation.equityGainVsBestSingle} pts fairer than fixed)`
                       : ''
                   }`
-                : `${places.length} places in ${groups.length} timezone${
+                : `${places.length} places → ${groups.length} timezone${
                     groups.length === 1 ? '' : 's'
-                  } · Drag the ribbon or use ← →`}
+                  }${
+                    activeSlot.busyConflicts > 0
+                      ? ` · ${activeSlot.busyConflicts} .ics busy conflict`
+                      : activeSlot.guardrailViolations > 0
+                      ? ` · ${activeSlot.guardrailViolations} sleep guardrail hit`
+                      : ' · Drag ribbon or use ← →'
+                  }`}
             </div>
           </div>
         </div>
@@ -234,7 +287,7 @@ export function CircadianTimeline({
             <span className="legend-swatch" style={{ background: 'var(--band-night-bg)' }} />
             Asleep
           </span>
-          {mode === 'single' && (
+          {!isRotMode && (
             <button
               id="btn-snap-best"
               type="button"
@@ -262,15 +315,9 @@ export function CircadianTimeline({
               onPointerDown={handleTrackPointerDown}
               onPointerMove={handleTrackPointerMove}
               onPointerUp={handleTrackPointerUp}
-              title={
-                mode === 'single'
-                  ? 'Click or drag to scrub hangout time across all 48 half-hour slots'
-                  : 'Switch to Fixed Time to manually scrub'
-              }
             >
               {allSlots.map((slot) => {
-                const isSelected =
-                  mode === 'single' && slot.utcStartMinute === utcStartMinute;
+                const isSelected = !isRotMode && slot.utcStartMinute === utcStartMinute;
                 return (
                   <button
                     key={slot.utcStartMinute}
@@ -282,7 +329,7 @@ export function CircadianTimeline({
                       outline: isSelected ? '2px solid var(--ink-primary)' : 'none',
                     }}
                     onClick={() => {
-                      if (mode === 'single') {
+                      if (!isRotMode) {
                         onChangeUtcMinute(slot.utcStartMinute);
                       }
                     }}
@@ -295,7 +342,7 @@ export function CircadianTimeline({
             </div>
           </div>
 
-          {/* Deduplicated Timezone Rows (compact, place-first) */}
+          {/* Deduplicated Timezone Rows */}
           {groups.map((group, gIdx) => {
             const evalRow = activeSlot.groups[gIdx];
             const ribbon = groupRibbons[gIdx] ?? [];
@@ -326,6 +373,21 @@ export function CircadianTimeline({
                           +{group.extraCities.length}
                         </button>
                       )}
+                      {group.weight === 'must' && (
+                        <span className="weight-badge weight-badge--must" title="Must-Attend (1.5× weight)">
+                          ★
+                        </span>
+                      )}
+                      {group.weight === 'optional' && (
+                        <span className="weight-badge" title="Optional (0.5× weight)">
+                          opt
+                        </span>
+                      )}
+                      {group.noSleepGuardrail && (
+                        <span className="weight-badge" title="Hard sleep guardrail active (avoids 1a–7a)">
+                          🛡
+                        </span>
+                      )}
                       <span className="tz-abbr mono">
                         {evalRow?.start.tzAbbr ?? ''}
                       </span>
@@ -338,8 +400,8 @@ export function CircadianTimeline({
                         onClick={() =>
                           setEditingHoursId(isEditingHours ? null : group.id)
                         }
-                        title="Customize free hangout hours for this zone"
-                        aria-label={`Edit free hours for ${group.primaryCity}`}
+                        title="Customize free hours, priority, and sleep guardrail"
+                        aria-label={`Zone settings for ${group.primaryCity}`}
                       >
                         ⚙
                       </button>
@@ -357,7 +419,7 @@ export function CircadianTimeline({
                     </div>
                   </div>
 
-                  {mode === 'single' && evalRow ? (
+                  {!isRotMode && evalRow ? (
                     <div className="member-time-line">
                       <span className="member-clock">
                         {formatClock(evalRow.start.hour, evalRow.start.minute, use24h)}
@@ -412,41 +474,73 @@ export function CircadianTimeline({
                   )}
 
                   {isEditingHours && (
-                    <div className="work-hours-editor">
-                      <span>Free:</span>
-                      <select
-                        className="work-hours-select"
-                        value={group.freeStart}
-                        onChange={(e) =>
-                          onUpdateGroupHours(group, Number(e.target.value), group.freeEnd)
-                        }
-                        aria-label="Free start hour"
-                      >
-                        {FREE_HOUR_OPTIONS.filter((h) => h < group.freeEnd).map((h) => (
-                          <option key={h} value={h}>
-                            {formatClock(Math.floor(h), (h % 1) * 60, use24h)}
-                          </option>
-                        ))}
-                      </select>
-                      <span>–</span>
-                      <select
-                        className="work-hours-select"
-                        value={group.freeEnd}
-                        onChange={(e) =>
-                          onUpdateGroupHours(group, group.freeStart, Number(e.target.value))
-                        }
-                        aria-label="Free end hour"
-                      >
-                        {FREE_HOUR_OPTIONS.filter((h) => h > group.freeStart).map((h) => (
-                          <option key={h} value={h}>
-                            {h === 24
-                              ? use24h
-                                ? '24:00'
-                                : '12:00 AM'
-                              : formatClock(Math.floor(h), (h % 1) * 60, use24h)}
-                          </option>
-                        ))}
-                      </select>
+                    <div className="zone-settings-box">
+                      <div className="work-hours-editor" style={{ borderTop: 'none', paddingTop: 0, marginTop: 0 }}>
+                        <span>Free:</span>
+                        <select
+                          className="work-hours-select"
+                          value={group.freeStart}
+                          onChange={(e) =>
+                            onUpdateGroupConfig(group, { freeStart: Number(e.target.value) })
+                          }
+                          aria-label="Free start hour"
+                        >
+                          {FREE_HOUR_OPTIONS.filter((h) => h < group.freeEnd).map((h) => (
+                            <option key={h} value={h}>
+                              {formatClock(Math.floor(h), (h % 1) * 60, use24h)}
+                            </option>
+                          ))}
+                        </select>
+                        <span>–</span>
+                        <select
+                          className="work-hours-select"
+                          value={group.freeEnd}
+                          onChange={(e) =>
+                            onUpdateGroupConfig(group, { freeEnd: Number(e.target.value) })
+                          }
+                          aria-label="Free end hour"
+                        >
+                          {FREE_HOUR_OPTIONS.filter((h) => h > group.freeStart).map((h) => (
+                            <option key={h} value={h}>
+                              {h === 24
+                                ? use24h
+                                  ? '24:00'
+                                  : '12:00 AM'
+                                : formatClock(Math.floor(h), (h % 1) * 60, use24h)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="zone-settings-row">
+                        <select
+                          className="work-hours-select"
+                          value={group.weight}
+                          onChange={(e) =>
+                            onUpdateGroupConfig(group, {
+                              weight: e.target.value as ZoneWeight,
+                            })
+                          }
+                          aria-label={`Priority for ${group.primaryCity}`}
+                        >
+                          <option value="core">Normal (1×)</option>
+                          <option value="must">Must-Attend (1.5×)</option>
+                          <option value="optional">Optional (0.5×)</option>
+                        </select>
+
+                        <label className="guardrail-check">
+                          <input
+                            type="checkbox"
+                            checked={group.noSleepGuardrail}
+                            onChange={(e) =>
+                              onUpdateGroupConfig(group, {
+                                noSleepGuardrail: e.target.checked,
+                              })
+                            }
+                          />
+                          No 1a–7a
+                        </label>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -462,7 +556,8 @@ export function CircadianTimeline({
                       key={cell.utcHour}
                       className={`hour-cell hour-cell--${cell.band} ${
                         cell.isMidnight ? 'hour-cell--midnight' : ''
-                      }`}
+                      } ${cell.isBusy ? 'hour-cell--busy' : ''}`}
+                      title={cell.isBusy ? 'Busy block from local .ics calendar' : undefined}
                     >
                       <span className="hour-tick-label">
                         {cell.localHour % 2 === 0
@@ -515,7 +610,7 @@ export function CircadianTimeline({
         </div>
       </div>
 
-      {/* Compact Add Place Footer */}
+      {/* Compact Footer: Add Place + My Location + Local .ics Busy Overlay */}
       <div className="timeline-footer">
         <div className="add-member-bar">
           <div className="city-search-wrap">
@@ -523,11 +618,11 @@ export function CircadianTimeline({
               id="input-city-search"
               type="text"
               className="field-input"
-              style={{ width: 240 }}
+              style={{ width: 225, height: 32 }}
               placeholder={
                 places.length >= 16
                   ? 'Max 16 places reached'
-                  : '+ Add a place (auto-groups same TZ)…'
+                  : '+ Add a place (auto-groups TZ)…'
               }
               value={cityQuery}
               onFocus={() => setDropdownOpen(true)}
@@ -585,10 +680,35 @@ export function CircadianTimeline({
           >
             + My Location
           </button>
+
+          {groups[0] && (
+            <button
+              id="btn-overlay-ics"
+              type="button"
+              className="btn btn-secondary btn-xs"
+              style={{ height: 32 }}
+              onClick={() => triggerIcsUpload(groups[0])}
+              title="Overlay busy times from a local .ics file (stays 100% in your browser)"
+            >
+              + Overlay .ics Busy
+            </button>
+          )}
+
+          {busyIntervals.length > 0 && (
+            <button
+              id="btn-clear-ics"
+              type="button"
+              className="btn btn-ghost btn-xs"
+              style={{ height: 32 }}
+              onClick={onClearBusyIntervals}
+            >
+              Clear .ics ({busyIntervals.length})
+            </button>
+          )}
         </div>
 
         <span className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-          Same-timezone places auto-merge · Click +N pill to inspect
+          Click +N to expand · ⚙ for priority &amp; sleep guardrails
         </span>
       </div>
     </section>

@@ -2,19 +2,39 @@
 
 import React from 'react';
 import { formatClock, formatGroupLabel } from '@/lib/timezone-engine';
-import type { RotationPlan, SlotEvaluation, TimezoneGroup } from '@/lib/types';
+import type {
+  PollVoter,
+  RotationCadence,
+  RotationPlan,
+  ScheduleMode,
+  SlotEvaluation,
+  TimezoneGroup,
+  VoteChoice,
+} from '@/lib/types';
+import { PollPanel } from './PollPanel';
 
 interface FairnessPanelProps {
   groups: TimezoneGroup[];
-  mode: 'single' | 'rotate-2' | 'rotate-3';
+  mode: ScheduleMode;
+  cadence: RotationCadence;
   use24h: boolean;
   utcStartMinute: number;
   activeSlot: SlotEvaluation;
   topSlots: SlotEvaluation[];
+  activeRotation: RotationPlan | null;
   rotation2: RotationPlan;
-  rotation3: RotationPlan;
+  hasCustomWeekPins: boolean;
+  pollCandidates: SlotEvaluation[];
+  pollVoters: PollVoter[];
   onSelectUtcMinute: (utcMinute: number) => void;
-  onSwitchMode: (mode: 'single' | 'rotate-2' | 'rotate-3') => void;
+  onSwitchMode: (mode: ScheduleMode) => void;
+  onChangeCadence: (cadence: RotationCadence) => void;
+  onNudgeRotationWeek: (weekIdx: number, deltaMinutes: number) => void;
+  onResetRotationPins: () => void;
+  onAddPollVote: (label: string, votes: Record<number, VoteChoice>) => void;
+  onRemovePollVoter: (voterId: string) => void;
+  onMergePollLink: (rawLink: string) => void;
+  onCopyPollLink: () => void;
 }
 
 function barColor(score: number): string {
@@ -24,73 +44,87 @@ function barColor(score: number): string {
   return 'var(--band-night-bar)';
 }
 
-const WEEK_COLORS = ['var(--week-1)', 'var(--week-2)', 'var(--week-3)'];
+const WEEK_COLORS = ['var(--week-1)', 'var(--week-2)', 'var(--week-3)', 'var(--week-4)'];
 
 export function FairnessPanel({
   groups,
   mode,
+  cadence,
   use24h,
   utcStartMinute,
   activeSlot,
   topSlots,
+  activeRotation,
   rotation2,
-  rotation3,
+  hasCustomWeekPins,
+  pollCandidates,
+  pollVoters,
   onSelectUtcMinute,
   onSwitchMode,
+  onChangeCadence,
+  onNudgeRotationWeek,
+  onResetRotationPins,
+  onAddPollVote,
+  onRemovePollVoter,
+  onMergePollLink,
+  onCopyPollLink,
 }: FairnessPanelProps) {
-  const activeRotation =
-    mode === 'rotate-2' ? rotation2 : mode === 'rotate-3' ? rotation3 : null;
+  const isRotMode = mode === 'rotate-2' || mode === 'rotate-3' || mode === 'rotate-4';
 
   return (
-    <section className="panel-card" aria-label="Fairness and rotation analysis">
+    <section className="panel-card" aria-label="Fairness, rotation, and squad poll">
       <div className="panel-header">
         <h2 className="panel-title">
-          {activeRotation
-            ? `${activeRotation.cycleWeeks}-Week Fair Rotation`
+          {mode === 'poll'
+            ? 'Async Squad Poll'
+            : isRotMode && activeRotation
+            ? `${activeRotation.cycleWeeks}-Slot Fair Rotation`
             : 'Best Hangout Windows'}
         </h2>
         <div className="segmented" role="tablist" aria-label="Scheduling mode">
-          <button
-            id="mode-single"
-            type="button"
-            role="tab"
-            aria-selected={mode === 'single'}
-            className={`segmented-item ${
-              mode === 'single' ? 'segmented-item--active' : ''
-            }`}
-            onClick={() => onSwitchMode('single')}
-          >
-            Fixed Time
-          </button>
-          <button
-            id="mode-rotate-2"
-            type="button"
-            role="tab"
-            aria-selected={mode === 'rotate-2'}
-            className={`segmented-item ${
-              mode === 'rotate-2' ? 'segmented-item--active' : ''
-            }`}
-            onClick={() => onSwitchMode('rotate-2')}
-          >
-            2-Wk Rotate
-          </button>
-          <button
-            id="mode-rotate-3"
-            type="button"
-            role="tab"
-            aria-selected={mode === 'rotate-3'}
-            className={`segmented-item ${
-              mode === 'rotate-3' ? 'segmented-item--active' : ''
-            }`}
-            onClick={() => onSwitchMode('rotate-3')}
-          >
-            3-Wk Rotate
-          </button>
+          {(
+            [
+              { id: 'single', label: 'Fixed' },
+              { id: 'rotate-2', label: '2-Wk' },
+              { id: 'rotate-3', label: '3-Wk' },
+              { id: 'rotate-4', label: '4-Wk' },
+              { id: 'poll', label: 'Poll' },
+            ] as Array<{ id: ScheduleMode; label: string }>
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              id={`mode-${tab.id}`}
+              type="button"
+              role="tab"
+              aria-selected={mode === tab.id}
+              className={`segmented-item ${
+                mode === tab.id ? 'segmented-item--active' : ''
+              }`}
+              onClick={() => onSwitchMode(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
       </div>
 
       <div className="panel-body">
-        {mode === 'single' ? (
+        {mode === 'poll' ? (
+          <PollPanel
+            groups={groups}
+            candidates={pollCandidates}
+            voters={pollVoters}
+            use24h={use24h}
+            onAddVote={onAddPollVote}
+            onRemoveVoter={onRemovePollVoter}
+            onMergePollLink={onMergePollLink}
+            onPickWinningSlot={(utcMin) => {
+              onSelectUtcMinute(utcMin);
+              onSwitchMode('single');
+            }}
+            onCopyPollLink={onCopyPollLink}
+          />
+        ) : mode === 'single' ? (
           <>
             <div className="slot-rank-grid">
               {topSlots.map((slot, idx) => {
@@ -202,23 +236,73 @@ export function FairnessPanel({
           </>
         ) : activeRotation ? (
           <>
+            <div className="rotation-meta-row">
+              <div className="segmented" role="group" aria-label="Rotation cadence">
+                <button
+                  id="btn-cadence-weekly"
+                  type="button"
+                  className={`segmented-item ${
+                    cadence === 'weekly' ? 'segmented-item--active' : ''
+                  }`}
+                  onClick={() => onChangeCadence('weekly')}
+                >
+                  Weekly
+                </button>
+                <button
+                  id="btn-cadence-biweekly"
+                  type="button"
+                  className={`segmented-item ${
+                    cadence === 'biweekly' ? 'segmented-item--active' : ''
+                  }`}
+                  onClick={() => onChangeCadence('biweekly')}
+                >
+                  Every 2 wks
+                </button>
+              </div>
+
+              {hasCustomWeekPins && (
+                <button
+                  id="btn-reset-pins"
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={onResetRotationPins}
+                >
+                  Reset custom tweaks
+                </button>
+              )}
+            </div>
+
             <div className="rotation-weeks-grid">
               {activeRotation.slots.map((slot, wIdx) => (
-                <div key={slot.utcStartMinute} className="week-card">
+                <div key={`${wIdx}-${slot.utcStartMinute}`} className="week-card">
                   <div className="week-card-head">
                     <span className="week-badge">
                       <span
                         className="week-dot"
-                        style={{ backgroundColor: WEEK_COLORS[wIdx] }}
+                        style={{ backgroundColor: WEEK_COLORS[wIdx % 4] }}
                       />
                       Week {wIdx + 1}
                     </span>
-                    <span
-                      className="mono"
-                      style={{ fontSize: 11, color: 'var(--ink-muted)' }}
-                    >
-                      Avg {slot.averageComfort}
-                    </span>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                      <button
+                        type="button"
+                        className="micro-btn mono"
+                        onClick={() => onNudgeRotationWeek(wIdx, -30)}
+                        title="Shift this week 30m earlier"
+                        aria-label={`Shift week ${wIdx + 1} 30 minutes earlier`}
+                      >
+                        −
+                      </button>
+                      <button
+                        type="button"
+                        className="micro-btn mono"
+                        onClick={() => onNudgeRotationWeek(wIdx, 30)}
+                        title="Shift this week 30m later"
+                        aria-label={`Shift week ${wIdx + 1} 30 minutes later`}
+                      >
+                        +
+                      </button>
+                    </div>
                   </div>
 
                   {slot.groups.map((ev, idx) => {
