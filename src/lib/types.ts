@@ -8,6 +8,14 @@ export type CircadianBand =
 
 export type ScheduleVibe = 'weekend' | 'weeknight';
 
+export type ScheduleMode = 'single' | 'rotate-2' | 'rotate-3' | 'rotate-4' | 'poll';
+
+export type ZoneWeight = 'must' | 'core' | 'optional';
+
+export type RotationCadence = 'weekly' | 'biweekly';
+
+export type VoteChoice = 'yes' | 'stretch' | 'no';
+
 export interface CityOption {
   id: string;
   name: string;
@@ -20,8 +28,10 @@ export interface PlaceEntry {
   id: string;
   city: string;
   tz: string;
-  freeStart: number; // hour in 0..23 (e.g. 10 or 18)
-  freeEnd: number; // hour in 1..24 (e.g. 23 or 23.5)
+  freeStart: number; // hour in 0..23
+  freeEnd: number; // hour in 1..24
+  weight?: ZoneWeight;
+  noSleepGuardrail?: boolean; // hard avoid 01:00..07:00 local time
 }
 
 export interface TimezoneGroup {
@@ -33,6 +43,8 @@ export interface TimezoneGroup {
   utcOffsetMinutes: number;
   freeStart: number;
   freeEnd: number;
+  weight: ZoneWeight;
+  noSleepGuardrail: boolean;
 }
 
 export interface LocalTimeInfo {
@@ -48,6 +60,14 @@ export interface LocalTimeInfo {
   dayDelta: number; // -1, 0, +1 relative to UTC base date
 }
 
+export interface BusyInterval {
+  id: string;
+  summary: string;
+  startUtcMs: number;
+  endUtcMs: number;
+  groupId: string;
+}
+
 export interface GroupSlotEvaluation {
   groupId: string;
   start: LocalTimeInfo;
@@ -55,6 +75,8 @@ export interface GroupSlotEvaluation {
   band: CircadianBand;
   comfort: number; // 0..100
   label: string;
+  guardrailViolated: boolean;
+  hasBusyConflict: boolean;
 }
 
 export interface SlotEvaluation {
@@ -64,17 +86,38 @@ export interface SlotEvaluation {
   averageComfort: number;
   minComfort: number;
   maxComfort: number;
-  fairnessScore: number; // 0..100 composite score factoring equity
+  fairnessScore: number; // 0..100 composite score factoring equity & weights
+  guardrailViolations: number;
+  busyConflicts: number;
   verdict: 'Golden Hangout' | 'Balanced Stretch' | 'Tough Split' | 'Sleep Zone';
 }
 
 export interface RotationPlan {
-  cycleWeeks: 2 | 3;
+  cycleWeeks: 2 | 3 | 4;
   slots: SlotEvaluation[];
   perGroupCycleAverage: Record<string, number>;
   minGroupCycleAverage: number;
   overallCycleAverage: number;
   equityGainVsBestSingle: number;
+}
+
+export interface DstDriftAlert {
+  groupId: string;
+  placeLabel: string;
+  tz: string;
+  shiftDateStr: string;
+  weekOffset: number;
+  oldOffsetMinutes: number;
+  newOffsetMinutes: number;
+  deltaMinutes: number;
+  oldAbbr: string;
+  newAbbr: string;
+}
+
+export interface PollVoter {
+  id: string;
+  label: string; // place or nickname
+  votes: Record<number, VoteChoice>; // utcStartMinute -> choice
 }
 
 export interface SquadPreset {
@@ -93,11 +136,17 @@ export interface SharePayload {
   utcMinute: number;
   duration: number;
   vibe: ScheduleVibe;
-  mode: 'single' | 'rotate-2' | 'rotate-3';
+  mode: ScheduleMode;
+  cadence?: RotationCadence;
+  customRotationMinutes?: number[];
+  pollCandidates?: number[];
+  pollVoters?: Array<{ l: string; v: Record<string, VoteChoice> }>;
   places: Array<{
     c: string;
     t: string;
     fs: number;
     fe: number;
+    w?: ZoneWeight;
+    g?: boolean;
   }>;
 }

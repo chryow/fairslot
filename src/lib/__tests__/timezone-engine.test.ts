@@ -161,6 +161,8 @@ describe('Hangout comfort scoring & Fair Rotation optimizer', () => {
         utcOffsetMinutes: 0,
         freeStart: 10,
         freeEnd: 22,
+        weight: 'core',
+        noSleepGuardrail: false,
       },
     ];
     const shortCall = evaluateSlot(singleGroup, '2026-12-03', 21 * 60, 60);
