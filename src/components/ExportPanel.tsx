@@ -5,6 +5,7 @@ import {
   buildGoogleCalendarUrl,
   buildOutlookCalendarUrl,
   formatChatInvite,
+  formatDiscordTimestamps,
   formatMarkdownSchedule,
   generateIcsCalendar,
   isRotationMode,
@@ -44,9 +45,20 @@ export function ExportPanel({
   onCopyShareLink,
   onToast,
 }: ExportPanelProps) {
-  const [format, setFormat] = useState<'chat' | 'markdown'>('chat');
+  const [format, setFormat] = useState<'chat' | 'discord-ts' | 'markdown'>('chat');
 
   const previewText = useMemo(() => {
+    if (format === 'discord-ts') {
+      return formatDiscordTimestamps(
+        hangoutTitle,
+        dateStr,
+        groups,
+        mode,
+        activeSlot,
+        rotation,
+        cadence
+      );
+    }
     if (format === 'markdown') {
       return formatMarkdownSchedule(
         hangoutTitle,
@@ -144,7 +156,20 @@ export function ExportPanel({
             }`}
             onClick={() => setFormat('chat')}
           >
-            Discord / WA
+            Chat
+          </button>
+          <button
+            id="tab-export-discord-ts"
+            type="button"
+            role="tab"
+            aria-selected={format === 'discord-ts'}
+            className={`segmented-item mono ${
+              format === 'discord-ts' ? 'segmented-item--active' : ''
+            }`}
+            onClick={() => setFormat('discord-ts')}
+            title="Native Discord <t:UNIX:F> dynamic timestamps"
+          >
+            &lt;t:Discord&gt;
           </button>
           <button
             id="tab-export-markdown"
@@ -172,11 +197,20 @@ export function ExportPanel({
             onClick={() =>
               onCopyText(
                 previewText,
-                format === 'chat' ? 'Discord / WhatsApp summary' : 'Markdown table'
+                format === 'discord-ts'
+                  ? 'Discord timestamps'
+                  : format === 'chat'
+                  ? 'Chat summary'
+                  : 'Markdown table'
               )
             }
           >
-            Copy {format === 'chat' ? 'for Chat' : 'Markdown'}
+            Copy{' '}
+            {format === 'discord-ts'
+              ? '<t:Discord>'
+              : format === 'chat'
+              ? 'for Chat'
+              : 'Markdown'}
           </button>
 
           <button

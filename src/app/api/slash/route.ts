@@ -45,7 +45,13 @@ function runSlashQuery(rawText: string, dateParam?: string | null) {
   const dateStr =
     dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : todayUtcIso();
   const groups = groupPlacesByTimezone(parsed.places, dateStr);
-  const allSlots = evaluateFullDay(groups, dateStr, parsed.durationMinutes);
+  const allSlots = evaluateFullDay(
+    groups,
+    dateStr,
+    parsed.durationMinutes,
+    [],
+    parsed.vibe === 'auto'
+  );
   const bestSlot = findBestSingleSlots(allSlots, 1)[0];
 
   const cycleWeeks =

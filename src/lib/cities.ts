@@ -1,6 +1,7 @@
 import type { CityOption, ScheduleVibe, SquadPreset } from './types';
 
 export const VIBE_WINDOWS: Record<ScheduleVibe, { start: number; end: number; label: string }> = {
+  auto: { start: 10, end: 23, label: 'Auto (Local Day)' },
   weekends: { start: 10, end: 23, label: 'Weekends (10a–11p)' },
   weekdays: { start: 18, end: 23.5, label: 'Weekdays (6p–11:30p)' },
 };

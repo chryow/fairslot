@@ -84,6 +84,64 @@ test.describe('FairSlot E2E flows (All Phases)', () => {
     await expect(page.locator('.voter-chips')).toContainText('Tangerang');
   });
 
+  test('verifies Auto local-day mode, live NOW hairline, <t:Discord> export, Saved Squads, and Live Poll API', async ({
+    page,
+    request,
+  }) => {
+    await page.goto('/');
+
+    // Live NOW indicator rendered on timeline
+    await expect(page.locator('.now-pill')).toHaveText('NOW');
+
+    // Auto (Local Day) mode toggle works
+    await page.locator('#btn-vibe-auto').click();
+    await expect(page.locator('#btn-vibe-auto')).toHaveClass(/segmented-item--active/);
+
+    // Native <t:Discord> timestamp export tab
+    await page.locator('#tab-export-discord-ts').click();
+    await expect(page.locator('.export-preview')).toContainText('<t:');
+    await expect(page.locator('.export-preview')).toContainText(':F>');
+    await expect(page.locator('.export-preview')).toContainText(':R>');
+
+    // Save custom squad to localStorage and verify reload restores it
+    await page.locator('#btn-open-save-squad').click();
+    await page.locator('#input-save-squad-name').fill('Gaming Crew');
+    await page.locator('#btn-confirm-save-squad').click();
+    await expect(page.getByRole('button', { name: '★ Gaming Crew' })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('button', { name: '★ Gaming Crew' })).toBeVisible();
+
+    // Live Poll API create -> vote -> read round-trip
+    const createRes = await request.post('/api/poll', {
+      data: {
+        title: 'Live Squad Call',
+        date: '2026-12-05',
+        duration: 60,
+        vibe: 'auto',
+        candidates: [180, 240],
+        places: [
+          { city: 'Tangerang', tz: 'Asia/Jakarta', freeStart: 10, freeEnd: 23 },
+          { city: 'Pasadena, CA', tz: 'America/Los_Angeles', freeStart: 10, freeEnd: 23 },
+        ],
+      },
+    });
+    expect(createRes.status()).toBe(201);
+    const created = await createRes.json();
+    expect(created.id).toMatch(/^[A-Za-z0-9_-]{6,16}$/);
+
+    const voteRes = await request.post(`/api/poll/${created.id}`, {
+      data: { label: 'Pasadena', votes: { '180': 'yes', '240': 'stretch' } },
+    });
+    expect(voteRes.status()).toBe(200);
+    const voted = await voteRes.json();
+    expect(voted.poll.voters).toHaveLength(1);
+
+    // Open ?poll=ID in browser and confirm live vote loads into Poll tab
+    await page.goto(`/?poll=${created.id}`);
+    await expect(page.getByText(`Live Poll #${created.id}`)).toBeVisible();
+    await expect(page.locator('.voter-chips')).toContainText('Pasadena');
+  });
+
   test('serves /api/og PNG social card and /api/slash JSON & Slack form responses', async ({
     request,
   }) => {
@@ -92,16 +150,17 @@ test.describe('FairSlot E2E flows (All Phases)', () => {
     expect(ogRes.headers()['content-type']).toContain('image/png');
 
     const slashGet = await request.get(
-      '/api/slash?q=Tangerang+Bandung+Pasadena+1h+weekend&date=2026-12-05'
+      '/api/slash?q=Tangerang+Bandung+Pasadena+1h+auto&date=2026-12-05'
     );
     expect(slashGet.status()).toBe(200);
     const getJson = await slashGet.json();
     expect(getJson.text).toContain('Tangerang (+1: Bandung)');
+    expect(getJson.meta.vibe).toBe('auto');
     expect(getJson.meta.timezoneGroups).toBe(2);
 
     const slashPost = await request.post('/api/slash', {
       form: {
-        text: 'Tangerang HCMC Taipei Pasadena 1h weeknight rotate-2',
+        text: 'Tangerang HCMC Taipei Pasadena 1h weekdays rotate-2',
         date: '2026-12-05',
       },
     });

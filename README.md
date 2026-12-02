@@ -1,17 +1,18 @@
 # FairSlot — Friend Hangout & Fair Timezone Overlap
 
-A compact, zero-database web app for finding the best time to hang out with friends across timezones—**automatically grouping places that share a clock into one clean row**, flagging **DST drift**, generating **fair 2-, 3-, or 4-week rotating schedules**, overlaying **local `.ics` busy blocks**, and running **zero-database async squad polls**.
+A compact web app for finding the best time to hang out with friends across timezones—**automatically grouping places that share a clock**, detecting **cross-dateline local weekends vs weekdays**, flagging **DST drift**, generating **fair 2-, 3-, or 4-week rotating schedules**, overlaying **local `.ics` busy blocks**, and running **live or zero-database squad polls**.
 
 ## Features
 
-- **Smart Timezone Grouping**: Collapses places sharing a UTC offset into compact rows (e.g., *Tangerang, Bandung, Ho Chi Minh* → `Tangerang +2`; *Negeri Sembilan, Taipei* → `Negeri Sembilan +1`; *Pasadena, CA*) with a clickable `+N` pill to expand/manage individual places.
-- **Weekends vs Weekdays Split + Guardrails**: Switch between **Weekends** (`10:00 AM–11:00 PM`) and **Weekdays** (`6:00 PM–11:30 PM`) with live fairness score badges for both, local day-of-week prefixes (`Fri`/`Sat`), per-zone priority (**Must-Attend 1.5× / Normal / Optional 0.5×**), and hard **No 1a–7a** sleep guardrails (`⚙`).
-- **DST Drift Alerts**: Automatically detects upcoming Daylight Saving Time shifts over the next 8 weeks (e.g., Pasadena shifting `PST → PDT` while Asia stays fixed) with 1-click post-DST preview.
-- **Fair Rotation Optimizer (2 / 3 / 4 Weeks + Bi-Weekly)**: Computes balanced rotating hangout slots, lets you nudge any individual week by `±30m`, and exports recurring `.ics` `RRULE`s.
-- **Privacy-First Local `.ics` Busy Overlay**: Drop any `.ics` calendar locally in your browser to hatch busy blocks right onto the timeline—never uploaded to any server.
-- **Async Squad Poll & Vote Merging**: Vote `✓ Works / ~ Stretch / ✕ Nope` on top candidates, share zero-database poll links (`#s=...`), and merge friends’ independent poll links locally.
+- **Smart Timezone Grouping**: Collapses places sharing a UTC offset into compact rows (e.g., *Tangerang, Bandung, Ho Chi Minh* → `Tangerang +2`; *Negeri Sembilan, Taipei* → `Negeri Sembilan +1`; *Pasadena, CA*) with a clickable `+N` pill to inspect or remove individual places.
+- **Auto (Local Day) · Weekends · Weekdays Split**: Compare **Auto** (applies Weekend `10a–11p` to cities on Sat/Sun and Weekday `6p–11:30p` to cities on Mon–Fri—ideal for Pasadena Friday night = Asia Saturday morning), **Weekends**, and **Weekdays** with live fairness score badges, local day-of-week clocks (`Fri`/`Sat`), per-zone priority (`1.5× / 1× / 0.5×`), and hard **No 1a–7a** sleep guardrails (`⚙`).
+- **Live `NOW` Hairline & Saved Squads**: Real-time vertical `NOW` needle across every ribbon plus browser-local **+ Save Squad** presets (`localStorage`).
+- **DST Drift Alerts**: Flags upcoming Daylight Saving Time shifts over the next 8 weeks with 1-click post-DST preview.
+- **Fair Rotation Optimizer (2 / 3 / 4 Weeks + Bi-Weekly)**: Balances weekly hangout times with `±30m` manual week nudging and recurring `.ics` `RRULE`s.
+- **Privacy-First Local `.ics` Busy Overlay**: Drop any `.ics` calendar locally in your browser to hatch busy blocks onto the timeline—never uploaded to any server.
+- **Live Polls (`/?poll=ID`) & Zero-Database `#s=` Polls**: Vote `✓ Works / ~ Stretch / ✕ Nope` on top candidates. Works zero-database via `#s=...` hash links + vote merging, OR creates short 7-day Live Poll links via `/api/poll` (supports optional `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` for persistent cross-instance storage; see `.env.example`).
 - **One-Click Exports, `/api/og` & `/api/slash`**:
-  - Copy **Discord / WhatsApp** or **Markdown** summaries, download **`.ics`**, or open directly in **Google Calendar** / **Outlook Web**.
+  - Copy **Chat**, native **`<t:Discord>`** dynamic timestamps (`<t:UNIX:F>` / `<t:UNIX:R>`), or **Markdown** tables; download **`.ics`**; or open directly in **Google Calendar** / **Outlook Web**.
   - Dynamic **OpenGraph PNG preview card** at `/api/og`.
   - Quick in-app **`/fairslot`** command bar (`/` shortcut) and serverless Slack/Discord endpoint at `POST /api/slash`.
 
@@ -20,7 +21,7 @@ A compact, zero-database web app for finding the best time to hang out with frie
 ```bash
 npm install
 npm run dev          # Local dev server
-npm test             # Vitest unit tests (grouping, DST drift, guardrails, 4-wk rotation, .ics parser, slash parser, security)
+npm test             # Vitest unit tests
 npm run lint         # ESLint
 npx tsc --noEmit     # TypeScript strict check
 npm run build        # Production build
