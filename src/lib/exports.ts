@@ -426,7 +426,10 @@ export function decodeShareState(encoded: string): SharePayload | null {
         typeof parsed.duration === 'number' && ALLOWED_DURATIONS.includes(parsed.duration)
           ? parsed.duration
           : 60,
-      vibe: parsed.vibe === 'weeknight' ? 'weeknight' : 'weekend',
+      vibe:
+        parsed.vibe === 'weekdays' || (parsed.vibe as string) === 'weeknight'
+          ? 'weekdays'
+          : 'weekends',
       mode:
         typeof parsed.mode === 'string' && ALLOWED_MODES.includes(parsed.mode as ScheduleMode)
           ? (parsed.mode as ScheduleMode)

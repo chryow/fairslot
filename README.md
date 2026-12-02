@@ -5,7 +5,7 @@ A compact, zero-database web app for finding the best time to hang out with frie
 ## Features
 
 - **Smart Timezone Grouping**: Collapses places sharing a UTC offset into compact rows (e.g., *Tangerang, Bandung, Ho Chi Minh* → `Tangerang +2`; *Negeri Sembilan, Taipei* → `Negeri Sembilan +1`; *Pasadena, CA*) with a clickable `+N` pill to expand/manage individual places.
-- **Weekend & Weeknight Vibes + Guardrails**: Flip between **Weekend** (`10:00 AM–11:00 PM`) and **Weeknight** (`6:00 PM–11:30 PM`), set per-zone priority (**Must-Attend 1.5× / Normal / Optional 0.5×**), and enable hard **No 1a–7a** sleep guardrails (`⚙`).
+- **Weekends vs Weekdays Split + Guardrails**: Switch between **Weekends** (`10:00 AM–11:00 PM`) and **Weekdays** (`6:00 PM–11:30 PM`) with live fairness score badges for both, local day-of-week prefixes (`Fri`/`Sat`), per-zone priority (**Must-Attend 1.5× / Normal / Optional 0.5×**), and hard **No 1a–7a** sleep guardrails (`⚙`).
 - **DST Drift Alerts**: Automatically detects upcoming Daylight Saving Time shifts over the next 8 weeks (e.g., Pasadena shifting `PST → PDT` while Asia stays fixed) with 1-click post-DST preview.
 - **Fair Rotation Optimizer (2 / 3 / 4 Weeks + Bi-Weekly)**: Computes balanced rotating hangout slots, lets you nudge any individual week by `±30m`, and exports recurring `.ics` `RRULE`s.
 - **Privacy-First Local `.ics` Busy Overlay**: Drop any `.ics` calendar locally in your browser to hatch busy blocks right onto the timeline—never uploaded to any server.

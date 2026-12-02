@@ -25,7 +25,7 @@ function runSlashQuery(rawText: string, dateParam?: string | null) {
       status: 200,
       payload: {
         response_type: 'ephemeral',
-        text: 'Usage: `/fairslot Tangerang Bandung HCMC Negeri Sembilan Taipei Pasadena 1h weeknight rotate-2`',
+        text: 'Usage: `/fairslot Tangerang Bandung HCMC Negeri Sembilan Taipei Pasadena 1h weekdays rotate-2`',
       },
     };
   }
@@ -36,7 +36,7 @@ function runSlashQuery(rawText: string, dateParam?: string | null) {
       status: 400,
       payload: {
         response_type: 'ephemeral',
-        text: `Need at least 2 recognized places (matched ${parsed.places.length}). Example: \`/fairslot Tangerang Pasadena Taipei 1h weekend\``,
+        text: `Need at least 2 recognized places (matched ${parsed.places.length}). Example: \`/fairslot Tangerang Pasadena Taipei 1h weekends\``,
         unmatchedTokens: parsed.unmatchedTokens,
       },
     };

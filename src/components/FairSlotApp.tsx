@@ -242,6 +242,24 @@ export function FairSlotApp() {
     return topSlots;
   }, [pollCandidateMinutes, groups, dateStr, durationMinutes, busyIntervals, topSlots]);
 
+  const vibeScores = useMemo(() => {
+    const scoreForVibe = (targetVibe: ScheduleVibe) => {
+      const win = VIBE_WINDOWS[targetVibe];
+      const tempPlaces = places.map((p) => ({
+        ...p,
+        freeStart: win.start,
+        freeEnd: win.end,
+      }));
+      const tempGroups = groupPlacesByTimezone(tempPlaces, dateStr);
+      const slots = evaluateFullDay(tempGroups, dateStr, durationMinutes, busyIntervals);
+      return findBestSingleSlots(slots, 1)[0]?.fairnessScore ?? 0;
+    };
+    return {
+      weekends: scoreForVibe('weekends'),
+      weekdays: scoreForVibe('weekdays'),
+    };
+  }, [places, dateStr, durationMinutes, busyIntervals]);
+
   // Global keyboard shortcuts: Left/Right scrub time, '/' opens quick /fairslot command bar, Esc closes it
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -689,7 +707,7 @@ export function FairSlotApp() {
               id="input-slash-command"
               type="text"
               className="command-input mono"
-              placeholder='Tangerang Bandung HCMC "Negeri Sembilan" Taipei Pasadena 2h weeknight rotate-3'
+              placeholder='Tangerang Bandung HCMC "Negeri Sembilan" Taipei Pasadena 2h weekdays rotate-3'
               value={commandInput}
               onChange={(e) => setCommandInput(e.target.value)}
             />
@@ -728,28 +746,30 @@ export function FairSlotApp() {
               aria-label="Hangout date (DST aware)"
             />
 
-            <div className="segmented" role="group" aria-label="Hangout schedule vibe">
+            <div className="segmented" role="group" aria-label="Weekends vs Weekdays hangout split">
               <button
-                id="btn-vibe-weekend"
+                id="btn-vibe-weekends"
                 type="button"
                 className={`segmented-item ${
-                  vibe === 'weekend' ? 'segmented-item--active' : ''
+                  vibe === 'weekends' ? 'segmented-item--active' : ''
                 }`}
-                onClick={() => handleChangeVibe('weekend')}
-                title="Free 10:00 AM – 11:00 PM"
+                onClick={() => handleChangeVibe('weekends')}
+                title="Weekends hangout hours: 10:00 AM – 11:00 PM"
               >
-                Weekend
+                Weekends
+                <span className="vibe-score-chip">{vibeScores.weekends}</span>
               </button>
               <button
-                id="btn-vibe-weeknight"
+                id="btn-vibe-weekdays"
                 type="button"
                 className={`segmented-item ${
-                  vibe === 'weeknight' ? 'segmented-item--active' : ''
+                  vibe === 'weekdays' ? 'segmented-item--active' : ''
                 }`}
-                onClick={() => handleChangeVibe('weeknight')}
-                title="Free 6:00 PM – 11:30 PM"
+                onClick={() => handleChangeVibe('weekdays')}
+                title="Weekdays after work/school: 6:00 PM – 11:30 PM"
               >
-                Weeknight
+                Weekdays
+                <span className="vibe-score-chip">{vibeScores.weekdays}</span>
               </button>
             </div>
           </div>

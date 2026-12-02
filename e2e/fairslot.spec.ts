@@ -28,8 +28,9 @@ test.describe('FairSlot E2E flows (All Phases)', () => {
     await expect(page.locator('.shared-places-list')).toContainText('Bandung');
     await expect(page.locator('.shared-places-list')).toContainText('Ho Chi Minh');
 
-    // Switch to Weeknight + 4-Wk Rotation + Bi-Weekly cadence
-    await page.locator('#btn-vibe-weeknight').click();
+    // Switch to Weekdays + 4-Wk Rotation + Bi-Weekly cadence
+    await expect(page.locator('#btn-vibe-weekends')).toBeVisible();
+    await page.locator('#btn-vibe-weekdays').click();
     await page.locator('#mode-rotate-4').click();
     await expect(page.getByText('4-Week Fair Rotation Active')).toBeVisible();
     await expect(page.getByText('Week 4', { exact: true })).toBeVisible();
