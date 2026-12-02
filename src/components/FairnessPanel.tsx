@@ -1,11 +1,11 @@
 'use client';
 
 import React from 'react';
-import { formatClock } from '@/lib/timezone-engine';
-import type { RotationPlan, SlotEvaluation, TeamMember } from '@/lib/types';
+import { formatClock, formatGroupLabel } from '@/lib/timezone-engine';
+import type { RotationPlan, SlotEvaluation, TimezoneGroup } from '@/lib/types';
 
 interface FairnessPanelProps {
-  members: TeamMember[];
+  groups: TimezoneGroup[];
   mode: 'single' | 'rotate-2' | 'rotate-3';
   use24h: boolean;
   utcStartMinute: number;
@@ -27,7 +27,7 @@ function barColor(score: number): string {
 const WEEK_COLORS = ['var(--week-1)', 'var(--week-2)', 'var(--week-3)'];
 
 export function FairnessPanel({
-  members,
+  groups,
   mode,
   use24h,
   utcStartMinute,
@@ -46,8 +46,8 @@ export function FairnessPanel({
       <div className="panel-header">
         <h2 className="panel-title">
           {activeRotation
-            ? `${activeRotation.cycleWeeks}-Week Fair Rotation Plan`
-            : 'Top Overlap Windows & Equity Check'}
+            ? `${activeRotation.cycleWeeks}-Week Fair Rotation`
+            : 'Best Hangout Windows'}
         </h2>
         <div className="segmented" role="tablist" aria-label="Scheduling mode">
           <button
@@ -110,7 +110,7 @@ export function FairnessPanel({
                       <span
                         className="mono"
                         style={{
-                          fontSize: 12,
+                          fontSize: 11.5,
                           fontWeight: 700,
                           color: barColor(slot.fairnessScore),
                         }}
@@ -119,26 +119,26 @@ export function FairnessPanel({
                       </span>
                     </div>
                     <div className="slot-choice-times">
-                      {slot.members.slice(0, 4).map((ev, mIdx) => (
-                        <div
-                          key={ev.memberId}
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            gap: 6,
-                          }}
-                        >
-                          <span>{members[mIdx]?.city}</span>
-                          <span className="mono">
-                            {formatClock(ev.start.hour, ev.start.minute, use24h)}
-                          </span>
-                        </div>
-                      ))}
-                      {slot.members.length > 4 && (
-                        <span style={{ color: 'var(--ink-muted)', fontSize: 11 }}>
-                          +{slot.members.length - 4} more cities
-                        </span>
-                      )}
+                      {slot.groups.slice(0, 4).map((ev, gIdx) => {
+                        const g = groups[gIdx];
+                        return (
+                          <div
+                            key={ev.groupId}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              gap: 6,
+                            }}
+                          >
+                            <span className="truncate-label">
+                              {g ? formatGroupLabel(g) : ''}
+                            </span>
+                            <span className="mono">
+                              {formatClock(ev.start.hour, ev.start.minute, use24h)}
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
                   </button>
                 );
@@ -149,12 +149,12 @@ export function FairnessPanel({
               <div className="nudge-banner">
                 <div className="nudge-copy">
                   <span className="nudge-title">
-                    Impossible triangle? Share the awkward hour fairly.
+                    Tough time split? Rotate weekly so nobody always stays up late.
                   </span>
                   <span className="nudge-desc">
-                    Switching to a 2-week rotation lifts your most-burdened teammate by{' '}
-                    <strong>+{rotation2.equityGainVsBestSingle} pts</strong> (from{' '}
-                    {topSlots[0]?.minComfort ?? 0} → {rotation2.minMemberCycleAverage}
+                    A 2-week rotation lifts the toughest timezone by{' '}
+                    <strong>+{rotation2.equityGainVsBestSingle} pts</strong> (
+                    {topSlots[0]?.minComfort ?? 0} → {rotation2.minGroupCycleAverage}
                     /100).
                   </span>
                 </div>
@@ -162,48 +162,41 @@ export function FairnessPanel({
                   id="btn-try-rotation-nudge"
                   type="button"
                   className="btn btn-primary btn-xs"
-                  style={{ height: 32 }}
+                  style={{ height: 30 }}
                   onClick={() => onSwitchMode('rotate-2')}
                 >
-                  Preview 2-Week Rotation
+                  Try 2-Wk Rotate
                 </button>
               </div>
             )}
 
             <div>
-              <div
-                style={{
-                  fontSize: 11.5,
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.05em',
-                  color: 'var(--ink-muted)',
-                  marginBottom: 8,
-                }}
-              >
-                Selected Slot Comfort Breakdown
-              </div>
+              <div className="section-kicker">Comfort by Timezone</div>
               <div className="balance-list">
-                {activeSlot.members.map((ev, idx) => (
-                  <div key={ev.memberId} className="balance-item">
-                    <span className="balance-name">
-                      {members[idx]?.name}{' '}
-                      <span style={{ fontWeight: 400, color: 'var(--ink-muted)' }}>
-                        · {members[idx]?.city}
+                {activeSlot.groups.map((ev, idx) => {
+                  const g = groups[idx];
+                  return (
+                    <div
+                      key={ev.groupId}
+                      className="balance-item"
+                      title={g ? formatGroupLabel(g, true) : undefined}
+                    >
+                      <span className="balance-name">
+                        {g ? formatGroupLabel(g) : ''}
                       </span>
-                    </span>
-                    <div className="balance-track">
-                      <div
-                        className="balance-fill"
-                        style={{
-                          width: `${Math.max(4, ev.comfort)}%`,
-                          backgroundColor: barColor(ev.comfort),
-                        }}
-                      />
+                      <div className="balance-track">
+                        <div
+                          className="balance-fill"
+                          style={{
+                            width: `${Math.max(4, ev.comfort)}%`,
+                            backgroundColor: barColor(ev.comfort),
+                          }}
+                        />
+                      </div>
+                      <span className="balance-score">{ev.comfort}</span>
                     </div>
-                    <span className="balance-score">{ev.comfort}</span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </>
@@ -220,22 +213,30 @@ export function FairnessPanel({
                       />
                       Week {wIdx + 1}
                     </span>
-                    <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-                      Avg {slot.teamAverage}
+                    <span
+                      className="mono"
+                      style={{ fontSize: 11, color: 'var(--ink-muted)' }}
+                    >
+                      Avg {slot.averageComfort}
                     </span>
                   </div>
 
-                  {slot.members.map((ev, idx) => (
-                    <div key={ev.memberId} className="week-member-row">
-                      <span>{members[idx]?.name}</span>
-                      <span className="mono" style={{ fontSize: 11.5 }}>
-                        {formatClock(ev.start.hour, ev.start.minute, use24h)}{' '}
-                        <span style={{ color: barColor(ev.comfort), fontWeight: 700 }}>
-                          ({ev.comfort})
+                  {slot.groups.map((ev, idx) => {
+                    const g = groups[idx];
+                    return (
+                      <div key={ev.groupId} className="week-member-row">
+                        <span className="truncate-label">
+                          {g ? formatGroupLabel(g) : ''}
                         </span>
-                      </span>
-                    </div>
-                  ))}
+                        <span className="mono" style={{ fontSize: 11 }}>
+                          {formatClock(ev.start.hour, ev.start.minute, use24h)}{' '}
+                          <span style={{ color: barColor(ev.comfort), fontWeight: 700 }}>
+                            ({ev.comfort})
+                          </span>
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               ))}
             </div>
@@ -246,36 +247,30 @@ export function FairnessPanel({
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  marginBottom: 8,
+                  marginBottom: 6,
                 }}
               >
-                <span
-                  style={{
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                    textTransform: 'uppercase',
-                    letterSpacing: '0.05em',
-                    color: 'var(--ink-muted)',
-                  }}
-                >
-                  Per-Person Cycle Fairness Balance
+                <span className="section-kicker" style={{ marginBottom: 0 }}>
+                  Cycle Fairness Balance
                 </span>
-                <span className="mono" style={{ fontSize: 11.5, color: 'var(--band-core-ink)' }}>
-                  Cycle avg {activeRotation.overallCycleAverage}/100
+                <span
+                  className="mono"
+                  style={{ fontSize: 11, color: 'var(--band-core-ink)' }}
+                >
+                  Avg {activeRotation.overallCycleAverage}/100
                 </span>
               </div>
 
               <div className="balance-list">
-                {members.map((member) => {
-                  const avg = activeRotation.perMemberCycleAverage[member.id] ?? 0;
+                {groups.map((group) => {
+                  const avg = activeRotation.perGroupCycleAverage[group.id] ?? 0;
                   return (
-                    <div key={member.id} className="balance-item">
-                      <span className="balance-name">
-                        {member.name}{' '}
-                        <span style={{ fontWeight: 400, color: 'var(--ink-muted)' }}>
-                          · {member.city}
-                        </span>
-                      </span>
+                    <div
+                      key={group.id}
+                      className="balance-item"
+                      title={formatGroupLabel(group, true)}
+                    >
+                      <span className="balance-name">{formatGroupLabel(group)}</span>
                       <div className="balance-track">
                         <div
                           className="balance-fill"

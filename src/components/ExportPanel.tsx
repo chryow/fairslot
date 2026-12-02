@@ -2,16 +2,16 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  formatChatInvite,
   formatMarkdownSchedule,
-  formatSlackInvite,
   generateIcsCalendar,
 } from '@/lib/exports';
-import type { RotationPlan, SlotEvaluation, TeamMember } from '@/lib/types';
+import type { RotationPlan, SlotEvaluation, TimezoneGroup } from '@/lib/types';
 
 interface ExportPanelProps {
-  meetingTitle: string;
+  hangoutTitle: string;
   dateStr: string;
-  members: TeamMember[];
+  groups: TimezoneGroup[];
   mode: 'single' | 'rotate-2' | 'rotate-3';
   activeSlot: SlotEvaluation;
   rotation: RotationPlan | null;
@@ -22,9 +22,9 @@ interface ExportPanelProps {
 }
 
 export function ExportPanel({
-  meetingTitle,
+  hangoutTitle,
   dateStr,
-  members,
+  groups,
   mode,
   activeSlot,
   rotation,
@@ -33,47 +33,47 @@ export function ExportPanel({
   onCopyShareLink,
   onToast,
 }: ExportPanelProps) {
-  const [format, setFormat] = useState<'slack' | 'markdown'>('slack');
+  const [format, setFormat] = useState<'chat' | 'markdown'>('chat');
 
   const previewText = useMemo(() => {
     if (format === 'markdown') {
       return formatMarkdownSchedule(
-        meetingTitle,
+        hangoutTitle,
         dateStr,
-        members,
+        groups,
         mode,
         activeSlot,
         rotation,
         use24h
       );
     }
-    return formatSlackInvite(
-      meetingTitle,
+    return formatChatInvite(
+      hangoutTitle,
       dateStr,
-      members,
+      groups,
       mode,
       activeSlot,
       rotation,
       use24h
     );
-  }, [format, meetingTitle, dateStr, members, mode, activeSlot, rotation, use24h]);
+  }, [format, hangoutTitle, dateStr, groups, mode, activeSlot, rotation, use24h]);
 
   const handleDownloadIcs = () => {
     const ics = generateIcsCalendar(
-      meetingTitle,
+      hangoutTitle,
       dateStr,
-      members,
+      groups,
       mode,
       activeSlot,
       rotation,
       use24h
     );
-    const slug = (meetingTitle || 'fairslot-meeting')
+    const slug = (hangoutTitle || 'fairslot-hangout')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
       .slice(0, 40);
-    const filename = `${slug || 'meeting'}${mode !== 'single' ? `-${mode}` : ''}.ics`;
+    const filename = `${slug || 'hangout'}${mode !== 'single' ? `-${mode}` : ''}.ics`;
     const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -87,21 +87,21 @@ export function ExportPanel({
   };
 
   return (
-    <section className="panel-card" aria-label="Export and share schedule">
+    <section className="panel-card" aria-label="Share hangout schedule">
       <div className="panel-header">
-        <h2 className="panel-title">Share &amp; Export</h2>
+        <h2 className="panel-title">Share with Friends</h2>
         <div className="segmented" role="tablist" aria-label="Copy format">
           <button
-            id="tab-export-slack"
+            id="tab-export-chat"
             type="button"
             role="tab"
-            aria-selected={format === 'slack'}
+            aria-selected={format === 'chat'}
             className={`segmented-item ${
-              format === 'slack' ? 'segmented-item--active' : ''
+              format === 'chat' ? 'segmented-item--active' : ''
             }`}
-            onClick={() => setFormat('slack')}
+            onClick={() => setFormat('chat')}
           >
-            Slack / Email
+            Discord / WA
           </button>
           <button
             id="tab-export-markdown"
@@ -129,11 +129,11 @@ export function ExportPanel({
             onClick={() =>
               onCopyText(
                 previewText,
-                format === 'slack' ? 'Slack invite' : 'Markdown table'
+                format === 'chat' ? 'Discord / WhatsApp summary' : 'Markdown table'
               )
             }
           >
-            Copy {format === 'slack' ? 'Slack Summary' : 'Markdown'}
+            Copy {format === 'chat' ? 'for Chat' : 'Markdown'}
           </button>
 
           <button
@@ -153,7 +153,7 @@ export function ExportPanel({
           style={{ width: '100%' }}
           onClick={onCopyShareLink}
         >
-          Copy Shareable Permalink (Zero-Database URL)
+          Copy Shareable Link (Zero-Database URL)
         </button>
       </div>
     </section>

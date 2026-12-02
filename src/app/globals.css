@@ -161,14 +161,14 @@ button {
 }
 
 .topbar {
-  height: 60px;
-  padding: 0 24px;
+  height: 52px;
+  padding: 0 20px;
   background-color: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 14px;
   position: sticky;
   top: 0;
   z-index: 30;
@@ -177,13 +177,13 @@ button {
 .brand {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
 }
 
 .brand-dial {
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   border-radius: var(--radius-sm);
   background-color: var(--ink-primary);
   color: var(--bg-surface);
@@ -357,46 +357,46 @@ button {
 .main-wrap {
   flex: 1;
   width: 100%;
-  max-width: 1380px;
+  max-width: 1320px;
   margin: 0 auto;
-  padding: 18px 24px 36px;
+  padding: 12px 20px 24px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 12px;
 }
 
 .preset-strip {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
 .preset-pills {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
 .preset-label {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--ink-muted);
-  margin-right: 4px;
+  margin-right: 2px;
 }
 
 .preset-btn {
-  height: 30px;
-  padding: 0 11px;
+  height: 27px;
+  padding: 0 10px;
   border-radius: var(--radius-full);
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-surface);
   color: var(--ink-secondary);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
   transition: border-color var(--t-fast), color var(--t-fast), background-color var(--t-fast);
 }
@@ -417,25 +417,25 @@ button {
 .config-bar {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-  padding: 14px 18px;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
+  padding: 10px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
 .config-group {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .meeting-title-input {
-  width: 210px;
+  width: 175px;
   font-weight: 600;
 }
 
@@ -452,31 +452,31 @@ button {
 }
 
 .instrument-header {
-  padding: 14px 18px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
 .score-headline {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
 .score-pill {
   display: inline-flex;
   align-items: baseline;
-  gap: 4px;
-  padding: 5px 11px;
+  gap: 3px;
+  padding: 4px 10px;
   border-radius: var(--radius-sm);
   font-family: var(--font-mono);
   font-weight: 700;
-  font-size: 14px;
+  font-size: 13.5px;
 }
 
 .score-pill--core {
@@ -500,22 +500,22 @@ button {
 }
 
 .verdict-title {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 700;
   letter-spacing: -0.015em;
   color: var(--ink-primary);
 }
 
 .verdict-sub {
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--ink-muted);
 }
 
 .legend-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  font-size: 11.5px;
+  gap: 10px;
+  font-size: 11px;
   color: var(--ink-muted);
   flex-wrap: wrap;
 }
@@ -523,13 +523,13 @@ button {
 .legend-item {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .legend-swatch {
-  width: 10px;
-  height: 10px;
-  border-radius: 3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
   display: inline-block;
 }
 
@@ -540,25 +540,25 @@ button {
 }
 
 .timeline-grid {
-  min-width: 820px;
+  min-width: 780px;
 }
 
-/* Heat-strip row showing all 48 half-hour team fairness scores */
+/* Heat-strip row showing all 48 half-hour squad fairness scores */
 .heatstrip-row {
   display: grid;
-  grid-template-columns: 270px 1fr;
+  grid-template-columns: 245px 1fr;
   border-bottom: 1px solid var(--border-subtle);
   background-color: var(--bg-recessed);
 }
 
 .heatstrip-label {
-  padding: 10px 16px;
+  padding: 7px 14px;
   border-right: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--ink-secondary);
 }
@@ -568,7 +568,7 @@ button {
   display: grid;
   grid-template-columns: repeat(48, 1fr);
   align-items: stretch;
-  padding: 8px 0;
+  padding: 6px 0;
   cursor: ew-resize;
   user-select: none;
   touch-action: none;
@@ -579,7 +579,7 @@ button {
   padding: 0;
   margin: 0 0.5px;
   border-radius: 2px;
-  height: 22px;
+  height: 18px;
   transition: transform var(--t-fast), opacity var(--t-fast);
   position: relative;
 }
@@ -589,10 +589,10 @@ button {
   z-index: 2;
 }
 
-/* Member Row */
+/* Compact Deduplicated Place Row */
 .member-row {
   display: grid;
-  grid-template-columns: 270px 1fr;
+  grid-template-columns: 245px 1fr;
   border-bottom: 1px solid var(--border-subtle);
   transition: background-color var(--t-fast);
 }
@@ -602,11 +602,12 @@ button {
 }
 
 .member-info {
-  padding: 12px 14px 12px 16px;
+  padding: 9px 12px 9px 14px;
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  justify-content: center;
+  gap: 4px;
   background-color: var(--bg-surface);
 }
 
@@ -617,37 +618,97 @@ button {
   gap: 6px;
 }
 
-.member-name-input {
-  border: 1px solid transparent;
-  background: transparent;
-  font-size: 13.5px;
-  font-weight: 700;
-  color: var(--ink-primary);
-  padding: 1px 4px;
-  margin-left: -4px;
-  border-radius: 4px;
-  width: 118px;
-  min-width: 0;
-}
-
-.member-name-input:hover {
-  border-color: var(--border-subtle);
-  background-color: var(--bg-recessed);
-}
-
-.member-name-input:focus {
-  outline: none;
-  border-color: var(--accent);
-  background-color: var(--bg-surface);
-}
-
-.member-city-line {
+.place-title-group {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 12px;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.place-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.group-count-pill {
+  height: 19px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-recessed);
   color: var(--ink-secondary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+  transition: border-color var(--t-fast), color var(--t-fast), background-color var(--t-fast);
+}
+
+.group-count-pill:hover,
+.group-count-pill--active {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tz-abbr {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.shared-places-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 4px;
+  margin-top: 2px;
+  border-top: 1px dashed var(--border-subtle);
+}
+
+.place-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background-color: var(--bg-recessed);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--ink-secondary);
+}
+
+.place-chip-rm {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.place-chip-rm:hover {
+  color: var(--band-edge-ink);
+}
+
+.section-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-muted);
+  margin-bottom: 6px;
+}
+
+.truncate-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .member-time-line {
@@ -655,19 +716,18 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  margin-top: 2px;
 }
 
 .member-clock {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--ink-primary);
 }
 
 .day-delta {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   padding: 1px 4px;
   border-radius: 4px;
@@ -677,9 +737,9 @@ button {
 }
 
 .comfort-tag {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
-  padding: 2px 7px;
+  padding: 1px 6px;
   border-radius: var(--radius-xs);
   white-space: nowrap;
 }
@@ -707,12 +767,13 @@ button {
 .member-mini-actions {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .micro-btn {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   border: none;
   border-radius: 4px;
   background: transparent;
@@ -737,22 +798,22 @@ button {
 .work-hours-editor {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding-top: 6px;
-  margin-top: 4px;
+  gap: 5px;
+  padding-top: 5px;
+  margin-top: 2px;
   border-top: 1px dashed var(--border-subtle);
   font-size: 11px;
   color: var(--ink-muted);
 }
 
 .work-hours-select {
-  height: 24px;
-  padding: 0 5px;
+  height: 22px;
+  padding: 0 4px;
   border-radius: 4px;
   border: 1px solid var(--border-strong);
   background-color: var(--bg-recessed);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--ink-primary);
 }
 
@@ -774,8 +835,8 @@ button {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  padding: 6px 3px;
-  min-height: 82px;
+  padding: 5px 2px;
+  min-height: 60px;
 }
 
 [data-theme='dark'] .hour-cell {

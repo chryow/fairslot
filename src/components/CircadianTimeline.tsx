@@ -12,13 +12,15 @@ import {
 import type {
   CircadianBand,
   CityOption,
+  PlaceEntry,
   RotationPlan,
   SlotEvaluation,
-  TeamMember,
+  TimezoneGroup,
 } from '@/lib/types';
 
 interface CircadianTimelineProps {
-  members: TeamMember[];
+  places: PlaceEntry[];
+  groups: TimezoneGroup[];
   dateStr: string;
   durationMinutes: number;
   utcStartMinute: number;
@@ -28,16 +30,16 @@ interface CircadianTimelineProps {
   activeSlot: SlotEvaluation;
   rotation: RotationPlan | null;
   onChangeUtcMinute: (utcMinute: number) => void;
-  onUpdateMember: (id: string, patch: Partial<TeamMember>) => void;
-  onRemoveMember: (id: string) => void;
-  onAddMember: (name: string, city: CityOption) => void;
+  onUpdateGroupHours: (group: TimezoneGroup, freeStart: number, freeEnd: number) => void;
+  onRemovePlace: (placeId: string) => void;
+  onRemoveGroup: (group: TimezoneGroup) => void;
+  onAddPlace: (city: CityOption) => void;
   onAddLocalTimezone: () => void;
   onSnapToBest: () => void;
 }
 
-const WORK_HOUR_OPTIONS = [
-  6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10, 10.5, 11, 12, 13, 14, 15, 16, 16.5, 17, 17.5,
-  18, 18.5, 19, 19.5, 20, 21,
+const FREE_HOUR_OPTIONS = [
+  6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 22.5, 23, 23.5, 24,
 ];
 
 function bandClass(band: CircadianBand): string {
@@ -62,7 +64,8 @@ function scoreTone(score: number): 'core' | 'stretch' | 'edge' | 'night' {
 }
 
 export function CircadianTimeline({
-  members,
+  places,
+  groups,
   dateStr,
   durationMinutes,
   utcStartMinute,
@@ -72,15 +75,16 @@ export function CircadianTimeline({
   activeSlot,
   rotation,
   onChangeUtcMinute,
-  onUpdateMember,
-  onRemoveMember,
-  onAddMember,
+  onUpdateGroupHours,
+  onRemovePlace,
+  onRemoveGroup,
+  onAddPlace,
   onAddLocalTimezone,
   onSnapToBest,
 }: CircadianTimelineProps) {
   const [editingHoursId, setEditingHoursId] = useState<string | null>(null);
+  const [expandedGroupId, setExpandedGroupId] = useState<string | null>(null);
   const [cityQuery, setCityQuery] = useState('');
-  const [newMemberName, setNewMemberName] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const draggingTrackRef = useRef<HTMLDivElement | null>(null);
 
@@ -125,17 +129,17 @@ export function CircadianTimeline({
     }
   };
 
-  // Precompute 24 hourly bands per member for the selected date
-  const memberRibbons = useMemo(() => {
-    return members.map((member) => {
+  // Precompute 24 hourly bands per deduplicated timezone group
+  const groupRibbons = useMemo(() => {
+    return groups.map((group) => {
       const hours = [];
       for (let h = 0; h < 24; h++) {
         const utcMs = getUtcTimestamp(dateStr, h * 60 + 30);
-        const local = getLocalTimeInfo(utcMs, member.tz, dateStr);
+        const local = getLocalTimeInfo(utcMs, group.tz, dateStr);
         const evalRes = evaluateLocalInstant(
           local.hourFloat,
-          member.workStart,
-          member.workEnd
+          group.freeStart,
+          group.freeEnd
         );
         hours.push({
           utcHour: h,
@@ -146,9 +150,8 @@ export function CircadianTimeline({
       }
       return hours;
     });
-  }, [members, dateStr]);
+  }, [groups, dateStr]);
 
-  // Windows to overlay on the 24-hour tracks (1 window in single mode, 2 or 3 in rotation mode)
   const overlayWindows = useMemo(() => {
     if (mode !== 'single' && rotation) {
       return rotation.slots.map((slot, idx) => ({
@@ -159,10 +162,14 @@ export function CircadianTimeline({
         duration: slot.durationMinutes,
       }));
     }
+    const durLabel =
+      durationMinutes < 60
+        ? `${durationMinutes}m`
+        : `${durationMinutes / 60}h`;
     return [
       {
         key: 'single',
-        label: `${durationMinutes}m`,
+        label: durLabel,
         variant: 'w1' as const,
         startMin: utcStartMinute,
         duration: durationMinutes,
@@ -172,14 +179,12 @@ export function CircadianTimeline({
 
   const headlineScore =
     mode !== 'single' && rotation
-      ? rotation.minMemberCycleAverage
+      ? rotation.minGroupCycleAverage
       : activeSlot.fairnessScore;
   const headlineTone = scoreTone(headlineScore);
 
   const handlePickCity = (city: CityOption) => {
-    const labelName = newMemberName.trim() || city.name;
-    onAddMember(labelName, city);
-    setNewMemberName('');
+    onAddPlace(city);
     setCityQuery('');
     setDropdownOpen(false);
   };
@@ -190,7 +195,7 @@ export function CircadianTimeline({
         <div className="score-headline">
           <span className={`score-pill score-pill--${headlineTone}`}>
             {headlineScore}
-            <span style={{ fontSize: 11, opacity: 0.72 }}>/100</span>
+            <span style={{ fontSize: 10.5, opacity: 0.72 }}>/100</span>
           </span>
           <div>
             <div className="verdict-title">
@@ -200,32 +205,34 @@ export function CircadianTimeline({
             </div>
             <div className="verdict-sub">
               {mode !== 'single' && rotation
-                ? `Every teammate averages at least ${rotation.minMemberCycleAverage}/100 across the cycle${
+                ? `Every zone averages at least ${rotation.minGroupCycleAverage}/100${
                     rotation.equityGainVsBestSingle > 0
                       ? ` (+${rotation.equityGainVsBestSingle} pts fairer than any fixed time)`
                       : ''
                   }`
-                : `Team avg ${activeSlot.teamAverage} · Lowest person ${activeSlot.minComfort} · Drag anywhere on the ribbon to scrub`}
+                : `${places.length} places in ${groups.length} timezone${
+                    groups.length === 1 ? '' : 's'
+                  } · Drag the ribbon or use ← →`}
             </div>
           </div>
         </div>
 
-        <div className="legend-row" aria-label="Circadian legend">
+        <div className="legend-row" aria-label="Hangout comfort legend">
           <span className="legend-item">
             <span className="legend-swatch" style={{ background: 'var(--band-core-bar)' }} />
-            Core hours
+            Prime
           </span>
           <span className="legend-item">
             <span className="legend-swatch" style={{ background: 'var(--band-stretch-bar)' }} />
-            Mild stretch
+            Stretch
           </span>
           <span className="legend-item">
             <span className="legend-swatch" style={{ background: 'var(--band-edge-bar)' }} />
-            Early / Evening
+            Late/Busy
           </span>
           <span className="legend-item">
             <span className="legend-swatch" style={{ background: 'var(--band-night-bg)' }} />
-            Night
+            Asleep
           </span>
           {mode === 'single' && (
             <button
@@ -242,10 +249,10 @@ export function CircadianTimeline({
 
       <div className="timeline-scroll">
         <div className="timeline-grid">
-          {/* 24-hour Team Fairness Heat-Strip */}
+          {/* 24-hour Squad Fairness Heat-Strip */}
           <div className="heatstrip-row">
             <div className="heatstrip-label">
-              <span>24h Fairness Heat-Strip</span>
+              <span>24h Hangout Heat-Strip</span>
               <span className="mono" style={{ opacity: 0.7 }}>
                 UTC
               </span>
@@ -257,8 +264,8 @@ export function CircadianTimeline({
               onPointerUp={handleTrackPointerUp}
               title={
                 mode === 'single'
-                  ? 'Click or drag to scrub meeting time across all 48 half-hour slots'
-                  : 'Switch to Single Time to manually scrub'
+                  ? 'Click or drag to scrub hangout time across all 48 half-hour slots'
+                  : 'Switch to Fixed Time to manually scrub'
               }
             >
               {allSlots.map((slot) => {
@@ -271,7 +278,7 @@ export function CircadianTimeline({
                     className="heat-cell"
                     style={{
                       backgroundColor: scoreColorVar(slot.fairnessScore),
-                      opacity: isSelected ? 1 : 0.78,
+                      opacity: isSelected ? 1 : 0.8,
                       outline: isSelected ? '2px solid var(--ink-primary)' : 'none',
                     }}
                     onClick={() => {
@@ -288,57 +295,66 @@ export function CircadianTimeline({
             </div>
           </div>
 
-          {/* Per-Teammate Circadian Solar Rows */}
-          {members.map((member, mIdx) => {
-            const evalRow = activeSlot.members[mIdx];
-            const ribbon = memberRibbons[mIdx] ?? [];
-            const isEditingHours = editingHoursId === member.id;
-            const cycleAvg = rotation?.perMemberCycleAverage[member.id];
+          {/* Deduplicated Timezone Rows (compact, place-first) */}
+          {groups.map((group, gIdx) => {
+            const evalRow = activeSlot.groups[gIdx];
+            const ribbon = groupRibbons[gIdx] ?? [];
+            const isEditingHours = editingHoursId === group.id;
+            const isExpanded = expandedGroupId === group.id;
+            const cycleAvg = rotation?.perGroupCycleAverage[group.id];
+            const groupPlaces = places.filter((p) => group.placeIds.includes(p.id));
+            const allNamesTooltip = [group.primaryCity, ...group.extraCities].join(' · ');
 
             return (
-              <div key={member.id} className="member-row">
+              <div key={group.id} className="member-row">
                 <div className="member-info">
                   <div className="member-top">
-                    <input
-                      type="text"
-                      className="member-name-input"
-                      value={member.name}
-                      onChange={(e) =>
-                        onUpdateMember(member.id, { name: e.target.value })
-                      }
-                      aria-label={`Teammate name for ${member.city}`}
-                    />
+                    <div className="place-title-group" title={allNamesTooltip}>
+                      <span className="place-name">{group.primaryCity}</span>
+                      {group.extraCities.length > 0 && (
+                        <button
+                          type="button"
+                          className={`group-count-pill ${
+                            isExpanded ? 'group-count-pill--active' : ''
+                          }`}
+                          onClick={() =>
+                            setExpandedGroupId(isExpanded ? null : group.id)
+                          }
+                          title={`Same timezone: ${group.extraCities.join(', ')} (click to expand)`}
+                          aria-expanded={isExpanded}
+                        >
+                          +{group.extraCities.length}
+                        </button>
+                      )}
+                      <span className="tz-abbr mono">
+                        {evalRow?.start.tzAbbr ?? ''}
+                      </span>
+                    </div>
+
                     <div className="member-mini-actions">
                       <button
                         type="button"
                         className="micro-btn"
                         onClick={() =>
-                          setEditingHoursId(isEditingHours ? null : member.id)
+                          setEditingHoursId(isEditingHours ? null : group.id)
                         }
-                        title="Customize working hours"
-                        aria-label={`Edit working hours for ${member.name}`}
+                        title="Customize free hangout hours for this zone"
+                        aria-label={`Edit free hours for ${group.primaryCity}`}
                       >
                         ⚙
                       </button>
-                      {members.length > 2 && (
+                      {groups.length > 1 && places.length - group.placeIds.length >= 2 && (
                         <button
                           type="button"
                           className="micro-btn micro-btn--danger"
-                          onClick={() => onRemoveMember(member.id)}
-                          title="Remove teammate"
-                          aria-label={`Remove ${member.name}`}
+                          onClick={() => onRemoveGroup(group)}
+                          title={`Remove ${group.primaryCity} timezone`}
+                          aria-label={`Remove ${group.primaryCity}`}
                         >
                           ×
                         </button>
                       )}
                     </div>
-                  </div>
-
-                  <div className="member-city-line">
-                    <span>{member.city}</span>
-                    <span className="mono" style={{ fontSize: 11 }}>
-                      {evalRow?.start.tzAbbr ?? ''}
-                    </span>
                   </div>
 
                   {mode === 'single' && evalRow ? (
@@ -361,7 +377,10 @@ export function CircadianTimeline({
                     </div>
                   ) : (
                     <div className="member-time-line">
-                      <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-secondary)' }}>
+                      <span
+                        className="mono"
+                        style={{ fontSize: 11, color: 'var(--ink-secondary)' }}
+                      >
                         Cycle avg
                       </span>
                       <span
@@ -372,20 +391,38 @@ export function CircadianTimeline({
                     </div>
                   )}
 
+                  {isExpanded && groupPlaces.length > 1 && (
+                    <div className="shared-places-list">
+                      {groupPlaces.map((p) => (
+                        <span key={p.id} className="place-chip">
+                          <span>{p.city}</span>
+                          {places.length > 2 && (
+                            <button
+                              type="button"
+                              className="place-chip-rm"
+                              onClick={() => onRemovePlace(p.id)}
+                              aria-label={`Remove ${p.city}`}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
                   {isEditingHours && (
                     <div className="work-hours-editor">
-                      <span>Work:</span>
+                      <span>Free:</span>
                       <select
                         className="work-hours-select"
-                        value={member.workStart}
+                        value={group.freeStart}
                         onChange={(e) =>
-                          onUpdateMember(member.id, {
-                            workStart: Number(e.target.value),
-                          })
+                          onUpdateGroupHours(group, Number(e.target.value), group.freeEnd)
                         }
-                        aria-label="Work start hour"
+                        aria-label="Free start hour"
                       >
-                        {WORK_HOUR_OPTIONS.filter((h) => h < member.workEnd).map((h) => (
+                        {FREE_HOUR_OPTIONS.filter((h) => h < group.freeEnd).map((h) => (
                           <option key={h} value={h}>
                             {formatClock(Math.floor(h), (h % 1) * 60, use24h)}
                           </option>
@@ -394,17 +431,19 @@ export function CircadianTimeline({
                       <span>–</span>
                       <select
                         className="work-hours-select"
-                        value={member.workEnd}
+                        value={group.freeEnd}
                         onChange={(e) =>
-                          onUpdateMember(member.id, {
-                            workEnd: Number(e.target.value),
-                          })
+                          onUpdateGroupHours(group, group.freeStart, Number(e.target.value))
                         }
-                        aria-label="Work end hour"
+                        aria-label="Free end hour"
                       >
-                        {WORK_HOUR_OPTIONS.filter((h) => h > member.workStart).map((h) => (
+                        {FREE_HOUR_OPTIONS.filter((h) => h > group.freeStart).map((h) => (
                           <option key={h} value={h}>
-                            {formatClock(Math.floor(h), (h % 1) * 60, use24h)}
+                            {h === 24
+                              ? use24h
+                                ? '24:00'
+                                : '12:00 AM'
+                              : formatClock(Math.floor(h), (h % 1) * 60, use24h)}
                           </option>
                         ))}
                       </select>
@@ -433,7 +472,6 @@ export function CircadianTimeline({
                     </div>
                   ))}
 
-                  {/* Overlay meeting window(s), splitting cleanly if a window wraps past UTC midnight */}
                   {overlayWindows.map((win) => {
                     const leftPct = (win.startMin / 1440) * 100;
                     const totalWidthPct = (win.duration / 1440) * 100;
@@ -450,7 +488,7 @@ export function CircadianTimeline({
                             width: `${primaryWidthPct}%`,
                           }}
                         >
-                          {mIdx === 0 && (
+                          {gIdx === 0 && (
                             <span
                               className={`scrubber-tag scrubber-tag--${win.variant}`}
                             >
@@ -477,30 +515,19 @@ export function CircadianTimeline({
         </div>
       </div>
 
-      {/* Add Teammate / City Footer */}
+      {/* Compact Add Place Footer */}
       <div className="timeline-footer">
         <div className="add-member-bar">
-          <input
-            id="input-member-name"
-            type="text"
-            className="field-input"
-            style={{ width: 135 }}
-            placeholder="Name (optional)"
-            value={newMemberName}
-            onChange={(e) => setNewMemberName(e.target.value)}
-            disabled={members.length >= 8}
-          />
-
           <div className="city-search-wrap">
             <input
               id="input-city-search"
               type="text"
               className="field-input"
-              style={{ width: 220 }}
+              style={{ width: 240 }}
               placeholder={
-                members.length >= 8
-                  ? 'Max 8 teammates reached'
-                  : '+ Add city (e.g. Tokyo, Berlin, IST)…'
+                places.length >= 16
+                  ? 'Max 16 places reached'
+                  : '+ Add a place (auto-groups same TZ)…'
               }
               value={cityQuery}
               onFocus={() => setDropdownOpen(true)}
@@ -509,14 +536,20 @@ export function CircadianTimeline({
                 setCityQuery(e.target.value);
                 setDropdownOpen(true);
               }}
-              disabled={members.length >= 8}
+              disabled={places.length >= 16}
             />
 
-            {dropdownOpen && members.length < 8 && (
+            {dropdownOpen && places.length < 16 && (
               <div className="city-dropdown" role="listbox" aria-label="Select city">
                 {filteredCities.length === 0 ? (
-                  <div style={{ padding: '10px 12px', fontSize: 12, color: 'var(--ink-muted)' }}>
-                    No matching cities found
+                  <div
+                    style={{
+                      padding: '8px 10px',
+                      fontSize: 12,
+                      color: 'var(--ink-muted)',
+                    }}
+                  >
+                    No matching places found
                   </div>
                 ) : (
                   filteredCities.map((city) => (
@@ -532,7 +565,9 @@ export function CircadianTimeline({
                       <span>
                         <strong>{city.name}</strong>, {city.country}
                       </span>
-                      <span className="city-option-sub mono">{city.tz.split('/')[1]?.replace(/_/g, ' ')}</span>
+                      <span className="city-option-sub mono">
+                        {city.tz.split('/')[1]?.replace(/_/g, ' ')}
+                      </span>
                     </button>
                   ))
                 )}
@@ -544,16 +579,16 @@ export function CircadianTimeline({
             id="btn-add-my-tz"
             type="button"
             className="btn btn-secondary btn-xs"
-            style={{ height: 34 }}
+            style={{ height: 32 }}
             onClick={onAddLocalTimezone}
-            disabled={members.length >= 8}
+            disabled={places.length >= 16}
           >
-            + My Local Timezone
+            + My Location
           </button>
         </div>
 
-        <span className="mono" style={{ fontSize: 11.5, color: 'var(--ink-muted)' }}>
-          {members.length}/8 teammates · Click ⚙ on any person to adjust work hours
+        <span className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+          Same-timezone places auto-merge · Click +N pill to inspect
         </span>
       </div>
     </section>

@@ -6,6 +6,8 @@ export type CircadianBand =
   | 'evening'
   | 'night';
 
+export type ScheduleVibe = 'weekend' | 'weeknight';
+
 export interface CityOption {
   id: string;
   name: string;
@@ -14,13 +16,23 @@ export interface CityOption {
   tz: string;
 }
 
-export interface TeamMember {
+export interface PlaceEntry {
   id: string;
-  name: string;
   city: string;
   tz: string;
-  workStart: number; // hour in 0..23 (e.g. 9)
-  workEnd: number; // hour in 1..24 (e.g. 17.5)
+  freeStart: number; // hour in 0..23 (e.g. 10 or 18)
+  freeEnd: number; // hour in 1..24 (e.g. 23 or 23.5)
+}
+
+export interface TimezoneGroup {
+  id: string;
+  primaryCity: string;
+  extraCities: string[];
+  placeIds: string[];
+  tz: string;
+  utcOffsetMinutes: number;
+  freeStart: number;
+  freeEnd: number;
 }
 
 export interface LocalTimeInfo {
@@ -36,8 +48,8 @@ export interface LocalTimeInfo {
   dayDelta: number; // -1, 0, +1 relative to UTC base date
 }
 
-export interface MemberSlotEvaluation {
-  memberId: string;
+export interface GroupSlotEvaluation {
+  groupId: string;
   start: LocalTimeInfo;
   end: LocalTimeInfo;
   band: CircadianBand;
@@ -48,30 +60,31 @@ export interface MemberSlotEvaluation {
 export interface SlotEvaluation {
   utcStartMinute: number; // 0..1410 in 30-min steps
   durationMinutes: number;
-  members: MemberSlotEvaluation[];
-  teamAverage: number;
+  groups: GroupSlotEvaluation[];
+  averageComfort: number;
   minComfort: number;
   maxComfort: number;
   fairnessScore: number; // 0..100 composite score factoring equity
-  verdict: 'Golden Overlap' | 'Balanced Stretch' | 'Tough Split' | 'Night Burden';
+  verdict: 'Golden Hangout' | 'Balanced Stretch' | 'Tough Split' | 'Sleep Zone';
 }
 
 export interface RotationPlan {
   cycleWeeks: 2 | 3;
   slots: SlotEvaluation[];
-  perMemberCycleAverage: Record<string, number>;
-  minMemberCycleAverage: number;
+  perGroupCycleAverage: Record<string, number>;
+  minGroupCycleAverage: number;
   overallCycleAverage: number;
   equityGainVsBestSingle: number;
 }
 
-export interface TeamPreset {
+export interface SquadPreset {
   id: string;
   label: string;
   tagline: string;
-  meetingTitle: string;
+  hangoutTitle: string;
   durationMinutes: number;
-  members: Omit<TeamMember, 'id'>[];
+  vibe: ScheduleVibe;
+  places: Array<{ city: string; tz: string }>;
 }
 
 export interface SharePayload {
@@ -79,12 +92,12 @@ export interface SharePayload {
   date: string;
   utcMinute: number;
   duration: number;
+  vibe: ScheduleVibe;
   mode: 'single' | 'rotate-2' | 'rotate-3';
-  members: Array<{
-    n: string;
+  places: Array<{
     c: string;
     t: string;
-    ws: number;
-    we: number;
+    fs: number;
+    fe: number;
   }>;
 }

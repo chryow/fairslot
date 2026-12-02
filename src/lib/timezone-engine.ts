@@ -1,10 +1,11 @@
 import type {
   CircadianBand,
+  GroupSlotEvaluation,
   LocalTimeInfo,
-  MemberSlotEvaluation,
+  PlaceEntry,
   RotationPlan,
   SlotEvaluation,
-  TeamMember,
+  TimezoneGroup,
 } from './types';
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -86,7 +87,7 @@ export function getLocalTimeInfo(
   const localMidnight = Date.UTC(year, month - 1, day);
   const dayDelta = Math.round((localMidnight - baseMidnight) / 86_400_000);
 
-  // Extract concise timezone abbreviation (e.g. PST, GMT, JST, IST)
+  // Extract concise timezone abbreviation (e.g. PST, GMT, WIB, JST)
   let tzAbbr = formatUtcOffset(utcOffsetMinutes);
   try {
     const tzFormatter = new Intl.DateTimeFormat('en-US', {
@@ -117,12 +118,67 @@ export function getLocalTimeInfo(
   };
 }
 
+/**
+ * Dynamically collapses places that share the exact same DST-aware UTC offset
+ * and hangout window into compact TimezoneGroup rows so identical clocks never spam the UI.
+ */
+export function groupPlacesByTimezone(
+  places: PlaceEntry[],
+  dateStr: string
+): TimezoneGroup[] {
+  const refUtcMs = getUtcTimestamp(dateStr, 12 * 60);
+  const byKey = new Map<string, TimezoneGroup>();
+  const ordered: TimezoneGroup[] = [];
+
+  for (const place of places) {
+    const safeTz = isValidIanaTimeZone(place.tz) ? place.tz : 'UTC';
+    const info = getLocalTimeInfo(refUtcMs, safeTz, dateStr);
+    const key = `tz:${info.utcOffsetMinutes}:${place.freeStart}-${place.freeEnd}`;
+
+    const existing = byKey.get(key);
+    if (existing) {
+      if (
+        place.city.toLowerCase() !== existing.primaryCity.toLowerCase() &&
+        !existing.extraCities.some((c) => c.toLowerCase() === place.city.toLowerCase())
+      ) {
+        existing.extraCities.push(place.city);
+      }
+      existing.placeIds.push(place.id);
+    } else {
+      const group: TimezoneGroup = {
+        id: key,
+        primaryCity: place.city,
+        extraCities: [],
+        placeIds: [place.id],
+        tz: safeTz,
+        utcOffsetMinutes: info.utcOffsetMinutes,
+        freeStart: place.freeStart,
+        freeEnd: place.freeEnd,
+      };
+      byKey.set(key, group);
+      ordered.push(group);
+    }
+  }
+
+  return ordered;
+}
+
+export function formatGroupLabel(group: TimezoneGroup, expanded = false): string {
+  if (group.extraCities.length === 0) return group.primaryCity;
+  if (expanded) {
+    return `${group.primaryCity} (+${group.extraCities.length}: ${group.extraCities.join(', ')})`;
+  }
+  return `${group.primaryCity} +${group.extraCities.length}`;
+}
+
 export function formatUtcOffset(offsetMinutes: number): string {
   const sign = offsetMinutes >= 0 ? '+' : '-';
   const abs = Math.abs(offsetMinutes);
   const hrs = Math.floor(abs / 60);
   const mins = abs % 60;
-  return mins === 0 ? `UTC${sign}${hrs}` : `UTC${sign}${hrs}:${String(mins).padStart(2, '0')}`;
+  return mins === 0
+    ? `UTC${sign}${hrs}`
+    : `UTC${sign}${hrs}:${String(mins).padStart(2, '0')}`;
 }
 
 export function formatClock(
@@ -150,75 +206,71 @@ export function formatHourShort(hourFloat: number, use24h: boolean): string {
 }
 
 /**
- * Evaluates circadian comfort (0..100) for a given local hour float against a person's work window.
+ * Evaluates hangout comfort (0..100) for a given local hour float against a place's free window.
  */
 export function evaluateLocalInstant(
   hourFloat: number,
-  workStart: number,
-  workEnd: number
+  freeStart: number,
+  freeEnd: number
 ): { band: CircadianBand; comfort: number; label: string } {
   const h = ((hourFloat % 24) + 24) % 24;
 
-  // Core working hours
-  if (h >= workStart && h <= workEnd) {
-    return { band: 'core', comfort: 100, label: 'Core hours' };
+  // Prime hangout hours
+  if (h >= freeStart && h <= freeEnd) {
+    return { band: 'core', comfort: 100, label: 'Prime hangout' };
   }
 
-  // Mild early stretch (up to 1.5h before workStart)
-  if (h >= workStart - 1.5 && h < workStart) {
-    const ratio = (h - (workStart - 1.5)) / 1.5;
+  // Mild early stretch (up to 1.5h before freeStart, but not during deep sleep)
+  if (h >= Math.max(7, freeStart - 1.5) && h < freeStart) {
+    const span = Math.max(0.5, freeStart - Math.max(7, freeStart - 1.5));
+    const ratio = (h - Math.max(7, freeStart - 1.5)) / span;
     return {
       band: 'stretch-early',
       comfort: Math.round(68 + ratio * 22),
-      label: 'Early start',
+      label: 'Early bird',
     };
   }
 
-  // Mild late stretch (up to 1.5h after workEnd)
-  if (h > workEnd && h <= workEnd + 1.5) {
-    const ratio = 1 - (h - workEnd) / 1.5;
+  // Mild late stretch (up to 1h after freeEnd, up to 24:00)
+  const lateStretchEnd = Math.min(24, freeEnd + 1);
+  if (h > freeEnd && h <= lateStretchEnd) {
+    const span = Math.max(0.5, lateStretchEnd - freeEnd);
+    const ratio = 1 - (h - freeEnd) / span;
     return {
       band: 'stretch-late',
-      comfort: Math.round(66 + ratio * 24),
-      label: 'Late wrap',
+      comfort: Math.round(64 + ratio * 24),
+      label: 'Night owl',
     };
   }
 
-  // Dawn / early morning (06:00 to stretch-early)
-  if (h >= 6 && h < workStart - 1.5) {
-    const span = Math.max(0.5, workStart - 1.5 - 6);
-    const ratio = (h - 6) / span;
+  // Daytime / early morning outside free window (07:00 to stretch-early)
+  if (h >= 7 && h < Math.max(7, freeStart - 1.5)) {
+    const span = Math.max(0.5, Math.max(7, freeStart - 1.5) - 7);
+    const ratio = (h - 7) / span;
     return {
       band: 'early',
-      comfort: Math.round(28 + ratio * 30),
-      label: 'Early morning',
+      comfort: Math.round(34 + ratio * 26),
+      label: h < 10 ? 'Early morning' : 'Busy daytime',
     };
   }
 
-  // Evening / dinner hours (stretch-late to 22:00)
-  if (h > workEnd + 1.5 && h <= 22) {
-    const span = Math.max(0.5, 22 - (workEnd + 1.5));
-    const ratio = 1 - (h - (workEnd + 1.5)) / span;
-    return {
-      band: 'evening',
-      comfort: Math.round(24 + ratio * 34),
-      label: 'Evening',
-    };
+  // Late night (after freeEnd+1 up to 01:00)
+  if (h > lateStretchEnd || h < 1) {
+    return { band: 'evening', comfort: 22, label: 'Late night' };
   }
 
-  // Night / sleeping hours
-  if (h > 22 && h <= 23.25) {
-    return { band: 'night', comfort: 12, label: 'Late night' };
+  // Deep sleep (01:00 to 07:00)
+  if (h >= 6 && h < 7) {
+    return { band: 'night', comfort: 14, label: 'Crack of dawn' };
   }
   return { band: 'night', comfort: 0, label: 'Asleep' };
 }
 
 /**
- * Scores a single meeting slot across all team members.
- * Evaluates start, midpoint, and end of the meeting so meetings spilling into late night are penalized accurately.
+ * Scores a single hangout slot across all deduplicated timezone groups.
  */
 export function evaluateSlot(
-  members: TeamMember[],
+  groups: TimezoneGroup[],
   dateStr: string,
   utcStartMinute: number,
   durationMinutes: number
@@ -227,20 +279,19 @@ export function evaluateSlot(
   const midUtcMs = startUtcMs + (durationMinutes / 2) * 60_000;
   const endUtcMs = startUtcMs + durationMinutes * 60_000;
 
-  const evaluations: MemberSlotEvaluation[] = members.map((member) => {
-    const start = getLocalTimeInfo(startUtcMs, member.tz, dateStr);
-    const mid = getLocalTimeInfo(midUtcMs, member.tz, dateStr);
-    const end = getLocalTimeInfo(endUtcMs, member.tz, dateStr);
+  const evaluations: GroupSlotEvaluation[] = groups.map((group) => {
+    const start = getLocalTimeInfo(startUtcMs, group.tz, dateStr);
+    const mid = getLocalTimeInfo(midUtcMs, group.tz, dateStr);
+    const end = getLocalTimeInfo(endUtcMs, group.tz, dateStr);
 
-    const sEval = evaluateLocalInstant(start.hourFloat, member.workStart, member.workEnd);
-    const mEval = evaluateLocalInstant(mid.hourFloat, member.workStart, member.workEnd);
+    const sEval = evaluateLocalInstant(start.hourFloat, group.freeStart, group.freeEnd);
+    const mEval = evaluateLocalInstant(mid.hourFloat, group.freeStart, group.freeEnd);
     const eEval = evaluateLocalInstant(
       Math.max(0, end.hourFloat - 0.01),
-      member.workStart,
-      member.workEnd
+      group.freeStart,
+      group.freeEnd
     );
 
-    // Worst point dominates so spilling into sleep hurts the score, weighted slightly toward start
     const worst = [sEval, mEval, eEval].reduce((a, b) =>
       b.comfort < a.comfort ? b : a
     );
@@ -249,7 +300,7 @@ export function evaluateSlot(
     );
 
     return {
-      memberId: member.id,
+      groupId: group.id,
       start,
       end,
       band: worst.band,
@@ -262,36 +313,35 @@ export function evaluateSlot(
     return {
       utcStartMinute,
       durationMinutes,
-      members: [],
-      teamAverage: 0,
+      groups: [],
+      averageComfort: 0,
       minComfort: 0,
       maxComfort: 0,
       fairnessScore: 0,
-      verdict: 'Night Burden',
+      verdict: 'Sleep Zone',
     };
   }
 
   const comforts = evaluations.map((e) => e.comfort);
-  const teamAverage = Math.round(
+  const averageComfort = Math.round(
     comforts.reduce((sum, c) => sum + c, 0) / comforts.length
   );
   const minComfort = Math.min(...comforts);
   const maxComfort = Math.max(...comforts);
   const spread = maxComfort - minComfort;
 
-  // Fairness combines overall comfort, protects the most-burdened teammate, and penalizes lopsided splits
   const fairnessScore = Math.max(
     0,
     Math.min(
       100,
-      Math.round(teamAverage * 0.55 + minComfort * 0.45 - spread * 0.08)
+      Math.round(averageComfort * 0.55 + minComfort * 0.45 - spread * 0.08)
     )
   );
 
-  let verdict: SlotEvaluation['verdict'] = 'Night Burden';
+  let verdict: SlotEvaluation['verdict'] = 'Sleep Zone';
   if (minComfort >= 85) {
-    verdict = 'Golden Overlap';
-  } else if (minComfort >= 55 && teamAverage >= 72) {
+    verdict = 'Golden Hangout';
+  } else if (minComfort >= 55 && averageComfort >= 72) {
     verdict = 'Balanced Stretch';
   } else if (minComfort >= 25) {
     verdict = 'Tough Split';
@@ -300,8 +350,8 @@ export function evaluateSlot(
   return {
     utcStartMinute,
     durationMinutes,
-    members: evaluations,
-    teamAverage,
+    groups: evaluations,
+    averageComfort,
     minComfort,
     maxComfort,
     fairnessScore,
@@ -313,19 +363,19 @@ export function evaluateSlot(
  * Evaluates all 48 half-hour slots across the 24-hour UTC day.
  */
 export function evaluateFullDay(
-  members: TeamMember[],
+  groups: TimezoneGroup[],
   dateStr: string,
   durationMinutes: number
 ): SlotEvaluation[] {
   const slots: SlotEvaluation[] = [];
   for (let m = 0; m < 1440; m += 30) {
-    slots.push(evaluateSlot(members, dateStr, m, durationMinutes));
+    slots.push(evaluateSlot(groups, dateStr, m, durationMinutes));
   }
   return slots;
 }
 
 /**
- * Finds the top distinct meeting slots ranked by Fairness Score.
+ * Finds the top distinct hangout slots ranked by Fairness Score.
  */
 export function findBestSingleSlots(
   allSlots: SlotEvaluation[],
@@ -334,7 +384,7 @@ export function findBestSingleSlots(
   const sorted = [...allSlots].sort((a, b) => {
     if (b.fairnessScore !== a.fairnessScore) return b.fairnessScore - a.fairnessScore;
     if (b.minComfort !== a.minComfort) return b.minComfort - a.minComfort;
-    return b.teamAverage - a.teamAverage;
+    return b.averageComfort - a.averageComfort;
   });
 
   const picked: SlotEvaluation[] = [];
@@ -353,24 +403,21 @@ export function findBestSingleSlots(
 }
 
 /**
- * Original Fair Rotation Optimizer:
- * Finds a 2-week or 3-week rotating set of meeting times that maximizes the
- * minimum per-person cycle average comfort (sharing awkward hours equally).
+ * Fair Rotation Optimizer:
+ * Finds a 2-week or 3-week rotating set of hangout times that maximizes the
+ * minimum per-timezone-group cycle average comfort.
  */
 export function solveFairRotation(
-  members: TeamMember[],
+  groups: TimezoneGroup[],
   allSlots: SlotEvaluation[],
   cycleWeeks: 2 | 3
 ): RotationPlan {
   const bestSingle = findBestSingleSlots(allSlots, 1)[0];
   const bestSingleMin = bestSingle?.minComfort ?? 0;
 
-  // Keep candidate slots with decent team average to make 3-week search instant (<5ms)
   const candidates = [...allSlots]
-    .sort((a, b) => b.teamAverage - a.teamAverage)
+    .sort((a, b) => b.averageComfort - a.averageComfort)
     .slice(0, cycleWeeks === 3 ? 22 : 36);
-
-  const memberIds = members.map((m) => m.id);
 
   let bestCombo: SlotEvaluation[] = [];
   let bestObjective = -Infinity;
@@ -380,10 +427,10 @@ export function solveFairRotation(
     let totalAvg = 0;
     let maxAvg = -Infinity;
 
-    for (let idx = 0; idx < memberIds.length; idx++) {
+    for (let idx = 0; idx < groups.length; idx++) {
       let sum = 0;
       for (const slot of combo) {
-        sum += slot.members[idx]?.comfort ?? 0;
+        sum += slot.groups[idx]?.comfort ?? 0;
       }
       const avg = sum / combo.length;
       if (avg < minAvg) minAvg = avg;
@@ -391,10 +438,9 @@ export function solveFairRotation(
       totalAvg += avg;
     }
 
-    const overallAvg = memberIds.length > 0 ? totalAvg / memberIds.length : 0;
+    const overallAvg = groups.length > 0 ? totalAvg / groups.length : 0;
     const spread = maxAvg - minAvg;
 
-    // Maximize worst-off teammate's cycle average first, then overall comfort, penalize inequity
     return minAvg * 1.55 + overallAvg * 0.75 - spread * 0.35;
   };
 
@@ -442,32 +488,31 @@ export function solveFairRotation(
     bestCombo = Array.from({ length: cycleWeeks }, () => bestSingle);
   }
 
-  // Order weeks chronologically by UTC hour for intuitive reading
   const ordered = [...bestCombo].sort((a, b) => a.utcStartMinute - b.utcStartMinute);
 
-  const perMemberCycleAverage: Record<string, number> = {};
-  let minMemberCycleAverage = 100;
+  const perGroupCycleAverage: Record<string, number> = {};
+  let minGroupCycleAverage = 100;
   let sumAll = 0;
 
-  members.forEach((member, idx) => {
+  groups.forEach((group, idx) => {
     const avg = Math.round(
-      ordered.reduce((acc, s) => acc + (s.members[idx]?.comfort ?? 0), 0) /
+      ordered.reduce((acc, s) => acc + (s.groups[idx]?.comfort ?? 0), 0) /
         Math.max(ordered.length, 1)
     );
-    perMemberCycleAverage[member.id] = avg;
-    if (avg < minMemberCycleAverage) minMemberCycleAverage = avg;
+    perGroupCycleAverage[group.id] = avg;
+    if (avg < minGroupCycleAverage) minGroupCycleAverage = avg;
     sumAll += avg;
   });
 
   const overallCycleAverage =
-    members.length > 0 ? Math.round(sumAll / members.length) : 0;
+    groups.length > 0 ? Math.round(sumAll / groups.length) : 0;
 
   return {
     cycleWeeks,
     slots: ordered,
-    perMemberCycleAverage,
-    minMemberCycleAverage: members.length > 0 ? minMemberCycleAverage : 0,
+    perGroupCycleAverage,
+    minGroupCycleAverage: groups.length > 0 ? minGroupCycleAverage : 0,
     overallCycleAverage,
-    equityGainVsBestSingle: Math.max(0, minMemberCycleAverage - bestSingleMin),
+    equityGainVsBestSingle: Math.max(0, minGroupCycleAverage - bestSingleMin),
   };
 }
