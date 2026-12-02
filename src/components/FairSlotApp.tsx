@@ -1,30 +1,40 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { TEAM_PRESETS } from '@/lib/cities';
+import { SQUAD_PRESETS, VIBE_WINDOWS } from '@/lib/cities';
 import { decodeShareState, encodeShareState } from '@/lib/exports';
 import {
   evaluateFullDay,
   evaluateSlot,
   findBestSingleSlots,
+  groupPlacesByTimezone,
   solveFairRotation,
 } from '@/lib/timezone-engine';
-import type { CityOption, TeamMember, TeamPreset } from '@/lib/types';
+import type {
+  CityOption,
+  PlaceEntry,
+  ScheduleVibe,
+  SquadPreset,
+  TimezoneGroup,
+} from '@/lib/types';
 import { CircadianTimeline } from './CircadianTimeline';
 import { ExportPanel } from './ExportPanel';
 import { FairnessPanel } from './FairnessPanel';
 
-const DEFAULT_PRESET = TEAM_PRESETS[0];
+const DEFAULT_PRESET = SQUAD_PRESETS[0];
 
 function defaultDateString(): string {
-  // Deterministic initial YYYY-MM-DD (next Thursday or current date hydrated on client)
-  return '2026-12-03';
+  return '2026-12-05';
 }
 
-function buildMembersFromPreset(preset: TeamPreset): TeamMember[] {
-  return preset.members.map((m, idx) => ({
-    ...m,
+function buildPlacesFromPreset(preset: SquadPreset): PlaceEntry[] {
+  const win = VIBE_WINDOWS[preset.vibe];
+  return preset.places.map((p, idx) => ({
     id: `${preset.id}-${idx + 1}`,
+    city: p.city,
+    tz: p.tz,
+    freeStart: win.start,
+    freeEnd: win.end,
   }));
 }
 
@@ -33,14 +43,16 @@ export function FairSlotApp() {
   const [use24h, setUse24h] = useState(false);
 
   const [activePresetId, setActivePresetId] = useState<string | null>(DEFAULT_PRESET.id);
-  const [meetingTitle, setMeetingTitle] = useState(DEFAULT_PRESET.meetingTitle);
+  const [hangoutTitle, setHangoutTitle] = useState(DEFAULT_PRESET.hangoutTitle);
   const [dateStr, setDateStr] = useState(defaultDateString);
   const [durationMinutes, setDurationMinutes] = useState(DEFAULT_PRESET.durationMinutes);
+  const [vibe, setVibe] = useState<ScheduleVibe>(DEFAULT_PRESET.vibe);
   const [mode, setMode] = useState<'single' | 'rotate-2' | 'rotate-3'>('single');
-  const [members, setMembers] = useState<TeamMember[]>(() =>
-    buildMembersFromPreset(DEFAULT_PRESET)
+  const [places, setPlaces] = useState<PlaceEntry[]>(() =>
+    buildPlacesFromPreset(DEFAULT_PRESET)
   );
-  const [utcStartMinute, setUtcStartMinute] = useState<number>(870); // 14:30 UTC
+  // 04:00 UTC -> 11:00 AM WIB (Tangerang/Bandung/HCMC), 12:00 PM MYT/CST (Negeri Sembilan/Taipei), 8:00 PM PST (Pasadena)
+  const [utcStartMinute, setUtcStartMinute] = useState<number>(240);
 
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -48,7 +60,7 @@ export function FairSlotApp() {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 2600);
+    toastTimer.current = setTimeout(() => setToast(null), 2400);
   }, []);
 
   // Hydrate theme, today's date, and optional shared URL hash (#s=...)
@@ -73,19 +85,19 @@ export function FairSlotApp() {
         const decoded = decodeShareState(hash.slice(3));
         if (decoded) {
           setActivePresetId(null);
-          setMeetingTitle(decoded.title);
+          setHangoutTitle(decoded.title);
           setDateStr(decoded.date || todayIso);
           setDurationMinutes(decoded.duration);
+          setVibe(decoded.vibe);
           setMode(decoded.mode);
           setUtcStartMinute(decoded.utcMinute);
-          setMembers(
-            decoded.members.map((m, idx) => ({
+          setPlaces(
+            decoded.places.map((p, idx) => ({
               id: `shared-${idx + 1}`,
-              name: m.n,
-              city: m.c,
-              tz: m.t,
-              workStart: m.ws,
-              workEnd: m.we,
+              city: p.c,
+              tz: p.t,
+              freeStart: p.fs,
+              freeEnd: p.fe,
             }))
           );
           return;
@@ -101,27 +113,32 @@ export function FairSlotApp() {
     };
   }, []);
 
-  // Compute all 48 half-hour slots + top single slots + 2-week and 3-week fair rotations
+  // Automatically collapse places sharing the same DST-aware UTC offset into compact rows
+  const groups = useMemo(
+    () => groupPlacesByTimezone(places, dateStr),
+    [places, dateStr]
+  );
+
   const allSlots = useMemo(
-    () => evaluateFullDay(members, dateStr, durationMinutes),
-    [members, dateStr, durationMinutes]
+    () => evaluateFullDay(groups, dateStr, durationMinutes),
+    [groups, dateStr, durationMinutes]
   );
 
   const topSlots = useMemo(() => findBestSingleSlots(allSlots, 3), [allSlots]);
 
   const activeSlot = useMemo(
-    () => evaluateSlot(members, dateStr, utcStartMinute, durationMinutes),
-    [members, dateStr, utcStartMinute, durationMinutes]
+    () => evaluateSlot(groups, dateStr, utcStartMinute, durationMinutes),
+    [groups, dateStr, utcStartMinute, durationMinutes]
   );
 
   const rotation2 = useMemo(
-    () => solveFairRotation(members, allSlots, 2),
-    [members, allSlots]
+    () => solveFairRotation(groups, allSlots, 2),
+    [groups, allSlots]
   );
 
   const rotation3 = useMemo(
-    () => solveFairRotation(members, allSlots, 3),
-    [members, allSlots]
+    () => solveFairRotation(groups, allSlots, 3),
+    [groups, allSlots]
   );
 
   const activeRotation =
@@ -165,14 +182,35 @@ export function FairSlotApp() {
     });
   };
 
-  const applyPreset = (preset: TeamPreset) => {
-    const nextMembers = buildMembersFromPreset(preset);
-    setActivePresetId(preset.id);
-    setMeetingTitle(preset.meetingTitle);
-    setDurationMinutes(preset.durationMinutes);
-    setMembers(nextMembers);
+  const handleChangeVibe = (nextVibe: ScheduleVibe) => {
+    const win = VIBE_WINDOWS[nextVibe];
+    setVibe(nextVibe);
+    const updated = places.map((p) => ({
+      ...p,
+      freeStart: win.start,
+      freeEnd: win.end,
+    }));
+    setPlaces(updated);
 
-    const slots = evaluateFullDay(nextMembers, dateStr, preset.durationMinutes);
+    const nextGroups = groupPlacesByTimezone(updated, dateStr);
+    const nextSlots = evaluateFullDay(nextGroups, dateStr, durationMinutes);
+    const best = findBestSingleSlots(nextSlots, 1)[0];
+    if (best) {
+      setUtcStartMinute(best.utcStartMinute);
+    }
+    showToast(`Switched to ${win.label}`);
+  };
+
+  const applyPreset = (preset: SquadPreset) => {
+    const nextPlaces = buildPlacesFromPreset(preset);
+    setActivePresetId(preset.id);
+    setHangoutTitle(preset.hangoutTitle);
+    setDurationMinutes(preset.durationMinutes);
+    setVibe(preset.vibe);
+    setPlaces(nextPlaces);
+
+    const nextGroups = groupPlacesByTimezone(nextPlaces, dateStr);
+    const slots = evaluateFullDay(nextGroups, dateStr, preset.durationMinutes);
     const best = findBestSingleSlots(slots, 1)[0];
     if (best) {
       setUtcStartMinute(best.utcStartMinute);
@@ -184,53 +222,72 @@ export function FairSlotApp() {
     const best = topSlots[0];
     if (best) {
       setUtcStartMinute(best.utcStartMinute);
-      showToast(`Snapped to best overlap (${best.fairnessScore}/100)`);
+      showToast(`Snapped to best hangout (${best.fairnessScore}/100)`);
     }
   };
 
-  const handleUpdateMember = (id: string, patch: Partial<TeamMember>) => {
+  const handleUpdateGroupHours = (
+    group: TimezoneGroup,
+    freeStart: number,
+    freeEnd: number
+  ) => {
     setActivePresetId(null);
-    setMembers((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
+    setPlaces((prev) =>
+      prev.map((p) =>
+        group.placeIds.includes(p.id) ? { ...p, freeStart, freeEnd } : p
+      )
+    );
   };
 
-  const handleRemoveMember = (id: string) => {
+  const handleRemovePlace = (placeId: string) => {
     setActivePresetId(null);
-    setMembers((prev) => prev.filter((m) => m.id !== id));
+    setPlaces((prev) => prev.filter((p) => p.id !== placeId));
   };
 
-  const handleAddMember = (name: string, city: CityOption) => {
+  const handleRemoveGroup = (group: TimezoneGroup) => {
     setActivePresetId(null);
-    setMembers((prev) => [
-      ...prev,
-      {
-        id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        name,
-        city: city.name,
-        tz: city.tz,
-        workStart: 9,
-        workEnd: 17.5,
-      },
-    ]);
-    showToast(`Added ${name} (${city.name})`);
+    setPlaces((prev) => prev.filter((p) => !group.placeIds.includes(p.id)));
+  };
+
+  const handleAddPlace = (city: CityOption) => {
+    const win = VIBE_WINDOWS[vibe];
+    setActivePresetId(null);
+    setPlaces((prev) => {
+      if (prev.some((p) => p.city.toLowerCase() === city.name.toLowerCase())) {
+        showToast(`${city.name} is already added`);
+        return prev;
+      }
+      showToast(`Added ${city.name}`);
+      return [
+        ...prev,
+        {
+          id: `p-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          city: city.name,
+          tz: city.tz,
+          freeStart: win.start,
+          freeEnd: win.end,
+        },
+      ];
+    });
   };
 
   const handleAddLocalTimezone = () => {
     try {
       const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-      const cityLabel = localTz.split('/').pop()?.replace(/_/g, ' ') || 'Local';
+      const cityLabel = localTz.split('/').pop()?.replace(/_/g, ' ') || 'My Location';
+      const win = VIBE_WINDOWS[vibe];
       setActivePresetId(null);
-      setMembers((prev) => [
+      setPlaces((prev) => [
         ...prev,
         {
           id: `local-${Date.now()}`,
-          name: 'You',
           city: cityLabel,
           tz: localTz,
-          workStart: 9,
-          workEnd: 17.5,
+          freeStart: win.start,
+          freeEnd: win.end,
         },
       ]);
-      showToast(`Added your local timezone (${cityLabel})`);
+      showToast(`Added your timezone (${cityLabel})`);
     } catch {
       showToast('Could not detect browser timezone');
     }
@@ -239,7 +296,7 @@ export function FairSlotApp() {
   const handleCopyText = async (text: string, label: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      showToast(`Copied ${label} to clipboard`);
+      showToast(`Copied ${label}`);
     } catch {
       showToast('Clipboard blocked — copy from preview box');
     }
@@ -247,17 +304,17 @@ export function FairSlotApp() {
 
   const handleCopyShareLink = async () => {
     const encoded = encodeShareState({
-      title: meetingTitle,
+      title: hangoutTitle,
       date: dateStr,
       utcMinute: utcStartMinute,
       duration: durationMinutes,
+      vibe,
       mode,
-      members: members.map((m) => ({
-        n: m.name,
-        c: m.city,
-        t: m.tz,
-        ws: m.workStart,
-        we: m.workEnd,
+      places: places.map((p) => ({
+        c: p.city,
+        t: p.tz,
+        fs: p.freeStart,
+        fe: p.freeEnd,
       })),
     });
 
@@ -277,8 +334,8 @@ export function FairSlotApp() {
         <div className="brand">
           <div className="brand-dial" aria-hidden="true">
             <svg
-              width="18"
-              height="18"
+              width="17"
+              height="17"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -293,7 +350,7 @@ export function FairSlotApp() {
           <div className="brand-text">
             <h1 className="brand-name">FairSlot</h1>
             <span className="brand-sub">
-              Circadian overlap &amp; fair multi-week rotation scheduler
+              Friend hangout overlap &amp; fair timezone rotation
             </span>
           </div>
         </div>
@@ -303,7 +360,7 @@ export function FairSlotApp() {
             id="btn-toggle-clock"
             type="button"
             className="btn btn-secondary btn-xs mono"
-            style={{ height: 34 }}
+            style={{ height: 32 }}
             onClick={() => setUse24h((prev) => !prev)}
             title="Toggle 12-hour / 24-hour clocks"
           >
@@ -314,6 +371,7 @@ export function FairSlotApp() {
             id="btn-toggle-theme"
             type="button"
             className="btn btn-secondary btn-icon"
+            style={{ height: 32, width: 32 }}
             onClick={toggleTheme}
             aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
             title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
@@ -324,11 +382,82 @@ export function FairSlotApp() {
       </header>
 
       <main className="main-wrap">
-        {/* Realistic Global Team Presets */}
+        {/* Compact Presets + Hangout Controls Row */}
+        <div className="config-bar">
+          <div className="config-group">
+            <input
+              id="input-hangout-title"
+              type="text"
+              className="field-input meeting-title-input"
+              value={hangoutTitle}
+              onChange={(e) => setHangoutTitle(e.target.value)}
+              placeholder="Hangout name"
+              aria-label="Hangout title"
+            />
+            <input
+              id="input-hangout-date"
+              type="date"
+              className="field-input mono"
+              value={dateStr}
+              onChange={(e) => setDateStr(e.target.value)}
+              aria-label="Hangout date (DST aware)"
+            />
+
+            <div className="segmented" role="group" aria-label="Hangout schedule vibe">
+              <button
+                id="btn-vibe-weekend"
+                type="button"
+                className={`segmented-item ${
+                  vibe === 'weekend' ? 'segmented-item--active' : ''
+                }`}
+                onClick={() => handleChangeVibe('weekend')}
+                title="Free 10:00 AM – 11:00 PM"
+              >
+                Weekend
+              </button>
+              <button
+                id="btn-vibe-weeknight"
+                type="button"
+                className={`segmented-item ${
+                  vibe === 'weeknight' ? 'segmented-item--active' : ''
+                }`}
+                onClick={() => handleChangeVibe('weeknight')}
+                title="Free 6:00 PM – 11:30 PM"
+              >
+                Weeknight
+              </button>
+            </div>
+          </div>
+
+          <div className="config-group">
+            <div className="segmented" role="group" aria-label="Hangout duration">
+              {[
+                { mins: 30, label: '30m' },
+                { mins: 60, label: '1h' },
+                { mins: 120, label: '2h' },
+                { mins: 180, label: '3h' },
+              ].map((d) => (
+                <button
+                  key={d.mins}
+                  id={`btn-dur-${d.mins}`}
+                  type="button"
+                  className={`segmented-item mono ${
+                    durationMinutes === d.mins ? 'segmented-item--active' : ''
+                  }`}
+                  onClick={() => setDurationMinutes(d.mins)}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Squad Presets Strip */}
         <div className="preset-strip">
           <div className="preset-pills">
-            <span className="preset-label">Presets</span>
-            {TEAM_PRESETS.map((preset) => (
+            <span className="preset-label">Squads</span>
+            {SQUAD_PRESETS.map((preset) => (
               <button
                 key={preset.id}
                 id={`btn-preset-${preset.id}`}
@@ -345,50 +474,10 @@ export function FairSlotApp() {
           </div>
         </div>
 
-        {/* Meeting Configuration Strip */}
-        <div className="config-bar">
-          <div className="config-group">
-            <input
-              id="input-meeting-title"
-              type="text"
-              className="field-input meeting-title-input"
-              value={meetingTitle}
-              onChange={(e) => setMeetingTitle(e.target.value)}
-              placeholder="Meeting name"
-              aria-label="Meeting title"
-            />
-            <input
-              id="input-meeting-date"
-              type="date"
-              className="field-input mono"
-              value={dateStr}
-              onChange={(e) => setDateStr(e.target.value)}
-              aria-label="Meeting date (DST aware)"
-            />
-          </div>
-
-          <div className="config-group">
-            <div className="segmented" role="group" aria-label="Meeting duration">
-              {[30, 45, 60, 90].map((mins) => (
-                <button
-                  key={mins}
-                  id={`btn-dur-${mins}`}
-                  type="button"
-                  className={`segmented-item mono ${
-                    durationMinutes === mins ? 'segmented-item--active' : ''
-                  }`}
-                  onClick={() => setDurationMinutes(mins)}
-                >
-                  {mins}m
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* Interactive 24-Hour Circadian Timeline & Fairness Scrubber */}
+        {/* Compact Circadian Timeline */}
         <CircadianTimeline
-          members={members}
+          places={places}
+          groups={groups}
           dateStr={dateStr}
           durationMinutes={durationMinutes}
           utcStartMinute={utcStartMinute}
@@ -398,17 +487,18 @@ export function FairSlotApp() {
           activeSlot={activeSlot}
           rotation={activeRotation}
           onChangeUtcMinute={setUtcStartMinute}
-          onUpdateMember={handleUpdateMember}
-          onRemoveMember={handleRemoveMember}
-          onAddMember={handleAddMember}
+          onUpdateGroupHours={handleUpdateGroupHours}
+          onRemovePlace={handleRemovePlace}
+          onRemoveGroup={handleRemoveGroup}
+          onAddPlace={handleAddPlace}
           onAddLocalTimezone={handleAddLocalTimezone}
           onSnapToBest={handleSnapToBest}
         />
 
-        {/* Bottom Analysis & Export Studio */}
+        {/* Compact Bottom Analysis & Share */}
         <div className="bottom-grid">
           <FairnessPanel
-            members={members}
+            groups={groups}
             mode={mode}
             use24h={use24h}
             utcStartMinute={utcStartMinute}
@@ -421,9 +511,9 @@ export function FairSlotApp() {
           />
 
           <ExportPanel
-            meetingTitle={meetingTitle}
+            hangoutTitle={hangoutTitle}
             dateStr={dateStr}
-            members={members}
+            groups={groups}
             mode={mode}
             activeSlot={activeSlot}
             rotation={activeRotation}
@@ -437,12 +527,10 @@ export function FairSlotApp() {
 
       <footer className="app-footer">
         <span>
-          Zero database · Real IANA DST timezone math · Entire schedule fits inside the
-          shareable URL hash.
+          Zero database · Places sharing a timezone auto-group into one compact row.
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          Nudge time: <span className="kbd">←</span> <span className="kbd">→</span> (30m
-          steps)
+          Nudge: <span className="kbd">←</span> <span className="kbd">→</span> (30m)
         </span>
       </footer>
 

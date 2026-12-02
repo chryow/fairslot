@@ -17,15 +17,15 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'FairSlot — Global Team Fairness Scheduler & Circadian Timezone Studio',
+  title: 'FairSlot — Friend Hangout & Fair Timezone Overlap',
   description:
-    'Find the most comfortable meeting overlap across continents—or generate a mathematically fair 2-week or 3-week rotating schedule so no single timezone absorbs the awkward hour every week. Zero database, instant .ics & Slack export.',
+    'Find the best time to hang out with friends across timezones—auto-grouping places that share a clock and rotating weekly times fairly when schedules split across continents. Zero database.',
   keywords: [
-    'timezone meeting planner',
-    'fair meeting rotation',
-    'global team scheduler',
-    'circadian overlap finder',
-    'ics recurring rotation',
+    'friend timezone planner',
+    'hangout overlap finder',
+    'fair timezone rotation',
+    'timezone grouper',
+    'discord hangout scheduler',
   ],
 };
 
