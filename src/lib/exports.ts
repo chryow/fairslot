@@ -91,6 +91,53 @@ export function formatChatInvite(
   return lines.join('\n');
 }
 
+/**
+ * Generates native Discord dynamic timestamps (<t:UNIX:F> and <t:UNIX:R>)
+ * that Discord renders automatically in every user's own local timezone.
+ */
+export function formatDiscordTimestamps(
+  hangoutTitle: string,
+  dateStr: string,
+  groups: TimezoneGroup[],
+  mode: ScheduleMode,
+  activeSlot: SlotEvaluation,
+  rotation: RotationPlan | null,
+  cadence: RotationCadence = 'weekly'
+): string {
+  const title = hangoutTitle.trim() || 'Squad Hangout';
+  const dur = formatDurationHuman(activeSlot.durationMinutes);
+  const zonesLine = groups.map((g) => formatGroupLabel(g)).join(' · ');
+
+  if (!isRotationMode(mode) || !rotation) {
+    const startSec = Math.floor(
+      getUtcTimestamp(dateStr, activeSlot.utcStartMinute) / 1000
+    );
+    const endSec = startSec + activeSlot.durationMinutes * 60;
+    return [
+      `**${title}** (${dur} · Fairness ${activeSlot.fairnessScore}/100)`,
+      `<t:${startSec}:F> – <t:${endSec}:t> (<t:${startSec}:R>)`,
+      `Zones: ${zonesLine}`,
+    ].join('\n');
+  }
+
+  const weekStepDays = cadence === 'biweekly' ? 14 : 7;
+  const cadenceTag = cadence === 'biweekly' ? 'Bi-Weekly' : 'Weekly';
+  const lines = [
+    `**${title}** — ${rotation.cycleWeeks}-Slot ${cadenceTag} Rotation (${dur} · Min Fairness ${rotation.minGroupCycleAverage}/100)`,
+  ];
+
+  rotation.slots.forEach((slot, wIdx) => {
+    const startMs =
+      getUtcTimestamp(dateStr, slot.utcStartMinute) +
+      wIdx * weekStepDays * 86_400_000;
+    const startSec = Math.floor(startMs / 1000);
+    lines.push(`• **Slot ${wIdx + 1}:** <t:${startSec}:F> (<t:${startSec}:R>)`);
+  });
+
+  lines.push(`Zones: ${zonesLine}`);
+  return lines.join('\n');
+}
+
 export function formatMarkdownSchedule(
   hangoutTitle: string,
   dateStr: string,
@@ -427,7 +474,9 @@ export function decodeShareState(encoded: string): SharePayload | null {
           ? parsed.duration
           : 60,
       vibe:
-        parsed.vibe === 'weekdays' || (parsed.vibe as string) === 'weeknight'
+        parsed.vibe === 'auto'
+          ? 'auto'
+          : parsed.vibe === 'weekdays' || (parsed.vibe as string) === 'weeknight'
           ? 'weekdays'
           : 'weekends',
       mode:

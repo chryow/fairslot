@@ -26,6 +26,9 @@ interface FairnessPanelProps {
   hasCustomWeekPins: boolean;
   pollCandidates: SlotEvaluation[];
   pollVoters: PollVoter[];
+  livePollId: string | null;
+  livePollStorage: 'redis' | 'memory' | null;
+  livePollBusy: boolean;
   onSelectUtcMinute: (utcMinute: number) => void;
   onSwitchMode: (mode: ScheduleMode) => void;
   onChangeCadence: (cadence: RotationCadence) => void;
@@ -35,6 +38,8 @@ interface FairnessPanelProps {
   onRemovePollVoter: (voterId: string) => void;
   onMergePollLink: (rawLink: string) => void;
   onCopyPollLink: () => void;
+  onCreateLivePoll: () => void;
+  onRefreshLivePoll: () => void;
 }
 
 function barColor(score: number): string {
@@ -59,6 +64,9 @@ export function FairnessPanel({
   hasCustomWeekPins,
   pollCandidates,
   pollVoters,
+  livePollId,
+  livePollStorage,
+  livePollBusy,
   onSelectUtcMinute,
   onSwitchMode,
   onChangeCadence,
@@ -68,6 +76,8 @@ export function FairnessPanel({
   onRemovePollVoter,
   onMergePollLink,
   onCopyPollLink,
+  onCreateLivePoll,
+  onRefreshLivePoll,
 }: FairnessPanelProps) {
   const isRotMode = mode === 'rotate-2' || mode === 'rotate-3' || mode === 'rotate-4';
 
@@ -115,6 +125,9 @@ export function FairnessPanel({
             candidates={pollCandidates}
             voters={pollVoters}
             use24h={use24h}
+            livePollId={livePollId}
+            livePollStorage={livePollStorage}
+            livePollBusy={livePollBusy}
             onAddVote={onAddPollVote}
             onRemoveVoter={onRemovePollVoter}
             onMergePollLink={onMergePollLink}
@@ -123,6 +136,8 @@ export function FairnessPanel({
               onSwitchMode('single');
             }}
             onCopyPollLink={onCopyPollLink}
+            onCreateLivePoll={onCreateLivePoll}
+            onRefreshLivePoll={onRefreshLivePoll}
           />
         ) : mode === 'single' ? (
           <>

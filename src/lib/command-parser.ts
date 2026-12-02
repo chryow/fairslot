@@ -105,6 +105,8 @@ export function parseFairSlotCommand(rawInput: string): ParsedSlashCommand {
       low === 'evening'
     ) {
       vibe = 'weekdays';
+    } else if (low === 'auto' || low === 'localday') {
+      vibe = 'auto';
     } else if (low === 'weekends' || low === 'weekend' || low === 'anytime') {
       vibe = 'weekends';
     } else if (low === 'rotate-2' || low === '2wk' || low === '2-wk') {

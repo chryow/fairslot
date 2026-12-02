@@ -6,7 +6,7 @@ export type CircadianBand =
   | 'evening'
   | 'night';
 
-export type ScheduleVibe = 'weekends' | 'weekdays';
+export type ScheduleVibe = 'auto' | 'weekends' | 'weekdays';
 
 export type ScheduleMode = 'single' | 'rotate-2' | 'rotate-3' | 'rotate-4' | 'poll';
 
@@ -149,4 +149,25 @@ export interface SharePayload {
     w?: ZoneWeight;
     g?: boolean;
   }>;
+}
+
+export interface SavedSquad {
+  id: string;
+  label: string;
+  hangoutTitle: string;
+  durationMinutes: number;
+  vibe: ScheduleVibe;
+  places: PlaceEntry[];
+}
+
+export interface LivePollRecord {
+  id: string;
+  createdAt: number;
+  title: string;
+  date: string;
+  duration: number;
+  vibe: ScheduleVibe;
+  candidates: number[];
+  places: PlaceEntry[];
+  voters: PollVoter[];
 }

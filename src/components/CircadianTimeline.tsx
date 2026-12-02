@@ -8,6 +8,7 @@ import {
   formatHourShort,
   getLocalTimeInfo,
   getUtcTimestamp,
+  resolveLocalFreeWindow,
 } from '@/lib/timezone-engine';
 import type {
   BusyInterval,
@@ -28,6 +29,8 @@ interface CircadianTimelineProps {
   durationMinutes: number;
   utcStartMinute: number;
   use24h: boolean;
+  autoLocalDay: boolean;
+  nowUtcMinute: number | null;
   mode: ScheduleMode;
   allSlots: SlotEvaluation[];
   activeSlot: SlotEvaluation;
@@ -79,6 +82,8 @@ export function CircadianTimeline({
   durationMinutes,
   utcStartMinute,
   use24h,
+  autoLocalDay,
+  nowUtcMinute,
   mode,
   allSlots,
   activeSlot,
@@ -153,11 +158,13 @@ export function CircadianTimeline({
         const hourStartMs = getUtcTimestamp(dateStr, h * 60);
         const hourEndMs = hourStartMs + 3_600_000;
         const local = getLocalTimeInfo(utcMs, group.tz, dateStr);
-        const evalRes = evaluateLocalInstant(
-          local.hourFloat,
+        const win = resolveLocalFreeWindow(
+          local.weekday,
+          autoLocalDay,
           group.freeStart,
           group.freeEnd
         );
+        const evalRes = evaluateLocalInstant(local.hourFloat, win.start, win.end);
         const isBusy = busyIntervals.some(
           (b) =>
             b.groupId === group.id &&
@@ -174,7 +181,7 @@ export function CircadianTimeline({
       }
       return hours;
     });
-  }, [groups, dateStr, busyIntervals]);
+  }, [groups, dateStr, busyIntervals, autoLocalDay]);
 
   const overlayWindows = useMemo(() => {
     if (isRotMode && rotation) {
@@ -339,6 +346,20 @@ export function CircadianTimeline({
                   />
                 );
               })}
+              {nowUtcMinute !== null && (
+                <>
+                  <span
+                    className="now-pill"
+                    style={{ left: `${(nowUtcMinute / 1440) * 100}%` }}
+                  >
+                    NOW
+                  </span>
+                  <div
+                    className="now-hairline"
+                    style={{ left: `${(nowUtcMinute / 1440) * 100}%` }}
+                  />
+                </>
+              )}
             </div>
           </div>
 
@@ -604,6 +625,13 @@ export function CircadianTimeline({
                       </React.Fragment>
                     );
                   })}
+
+                  {nowUtcMinute !== null && (
+                    <div
+                      className="now-hairline"
+                      style={{ left: `${(nowUtcMinute / 1440) * 100}%` }}
+                    />
+                  )}
                 </div>
               </div>
             );

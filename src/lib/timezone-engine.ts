@@ -325,15 +325,35 @@ export function evaluateLocalInstant(
 }
 
 /**
+ * Resolves the active free hangout window for a local instant.
+ * When autoLocalDay is enabled, Saturday/Sunday use Weekend hours (10a–11p)
+ * and Monday–Friday use Weekday hours (6p–11:30p) based on each city's own local day.
+ */
+export function resolveLocalFreeWindow(
+  weekday: string,
+  autoLocalDay: boolean,
+  fallbackStart: number,
+  fallbackEnd: number
+): { start: number; end: number } {
+  if (!autoLocalDay) {
+    return { start: fallbackStart, end: fallbackEnd };
+  }
+  const isLocalWeekend = weekday === 'Sat' || weekday === 'Sun';
+  return isLocalWeekend ? { start: 10, end: 23 } : { start: 18, end: 23.5 };
+}
+
+/**
  * Scores a single hangout slot across all deduplicated timezone groups,
- * respecting zone priority weights, hard sleep guardrails, and optional local .ics busy overlays.
+ * respecting zone priority weights, hard sleep guardrails, local .ics busy overlays,
+ * and optional cross-dateline Auto (Local Day) weekend/weekday detection.
  */
 export function evaluateSlot(
   groups: TimezoneGroup[],
   dateStr: string,
   utcStartMinute: number,
   durationMinutes: number,
-  busyIntervals: BusyInterval[] = []
+  busyIntervals: BusyInterval[] = [],
+  autoLocalDay = false
 ): SlotEvaluation {
   const startUtcMs = getUtcTimestamp(dateStr, utcStartMinute);
   const midUtcMs = startUtcMs + (durationMinutes / 2) * 60_000;
@@ -345,9 +365,13 @@ export function evaluateSlot(
     const end = getLocalTimeInfo(endUtcMs, group.tz, dateStr);
 
     const endCheckHour = ((end.hourFloat - 0.01) % 24 + 24) % 24;
-    const sEval = evaluateLocalInstant(start.hourFloat, group.freeStart, group.freeEnd);
-    const mEval = evaluateLocalInstant(mid.hourFloat, group.freeStart, group.freeEnd);
-    const eEval = evaluateLocalInstant(endCheckHour, group.freeStart, group.freeEnd);
+    const sWin = resolveLocalFreeWindow(start.weekday, autoLocalDay, group.freeStart, group.freeEnd);
+    const mWin = resolveLocalFreeWindow(mid.weekday, autoLocalDay, group.freeStart, group.freeEnd);
+    const eWin = resolveLocalFreeWindow(end.weekday, autoLocalDay, group.freeStart, group.freeEnd);
+
+    const sEval = evaluateLocalInstant(start.hourFloat, sWin.start, sWin.end);
+    const mEval = evaluateLocalInstant(mid.hourFloat, mWin.start, mWin.end);
+    const eEval = evaluateLocalInstant(endCheckHour, eWin.start, eWin.end);
 
     const worst = [sEval, mEval, eEval].reduce((a, b) =>
       b.comfort < a.comfort ? b : a
@@ -469,11 +493,14 @@ export function evaluateFullDay(
   groups: TimezoneGroup[],
   dateStr: string,
   durationMinutes: number,
-  busyIntervals: BusyInterval[] = []
+  busyIntervals: BusyInterval[] = [],
+  autoLocalDay = false
 ): SlotEvaluation[] {
   const slots: SlotEvaluation[] = [];
   for (let m = 0; m < 1440; m += 30) {
-    slots.push(evaluateSlot(groups, dateStr, m, durationMinutes, busyIntervals));
+    slots.push(
+      evaluateSlot(groups, dateStr, m, durationMinutes, busyIntervals, autoLocalDay)
+    );
   }
   return slots;
 }
